@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="x">
+  <bpmn:collaboration id="C"><bpmn:participant id="P1" name="Shop" processRef="P"/></bpmn:collaboration>
+  <bpmn:process id="P">
+    <bpmn:startEvent id="S"/><bpmn:task id="T" name="Work"><bpmn:dataOutputAssociation id="da"><bpmn:targetRef>DOR</bpmn:targetRef></bpmn:dataOutputAssociation></bpmn:task><bpmn:endEvent id="E"/>
+    <bpmn:dataObjectReference id="DOR" name="Doc" dataObjectRef="DO"/><bpmn:dataObject id="DO"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="T"/><bpmn:sequenceFlow id="f2" sourceRef="T" targetRef="E"/>
+  </bpmn:process>
+</bpmn:definitions>

@@ -50,3 +50,15 @@ test('a laid-out collaboration validates clean', async () => {
   const v = await validateModel(out);
   assert.equal(v.ok, true, JSON.stringify(v));
 });
+
+test('data objects in a collaboration are drawn inside their pool, with their association', async () => {
+  const out = await layoutModel(fixture('collab-data.bpmn'));
+  const { defs } = await parseBpmn(out);
+  const plane = (defs.diagrams || []).find((d) => d.plane && d.plane.bpmnElement && d.plane.bpmnElement.id === 'C').plane;
+  const pool = shape(plane, 'P1').bounds;
+  const data = shape(plane, 'DOR').bounds;
+  assert.ok(data.y >= pool.y && data.y + data.height <= pool.y + pool.height, 'data object inside the pool');
+  assert.ok((plane.planeElement || []).some((pe) => pe.bpmnElement && pe.bpmnElement.id === 'da' && pe.waypoint), 'association drawn');
+  const v = await validateModel(out);
+  assert.equal(v.ok, true, JSON.stringify(v));
+});

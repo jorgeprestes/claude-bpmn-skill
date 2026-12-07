@@ -139,16 +139,41 @@ Lanes inside a process:
 </bpmn:process>
 ```
 
+A **black-box pool** is an external participant whose internals you do not model
+(typical for the customer in an AS-IS model): a participant with **no**
+`processRef`. Message flows may end on the pool itself:
+```xml
+<bpmn:collaboration id="Collab_1">
+  <bpmn:participant id="Pool_cust" name="Customer"/>
+  <bpmn:participant id="Pool_shop" name="Shop" processRef="Process_shop"/>
+  <bpmn:messageFlow id="m1" name="order" sourceRef="Pool_cust" targetRef="Task_quote"/>
+  <bpmn:messageFlow id="m2" name="quote" sourceRef="Task_quote" targetRef="Pool_cust"/>
+</bpmn:collaboration>
+```
+
+Rules from the BPMN 2.0.2 norm that `layout` follows and `validate` checks:
+every participant (black-box too), lane and message flow is drawn; lanes
+partition their pool; each node lies inside the lane whose `flowNodeRef` lists
+it. `lint` adds: a message flow must join two different pools, and every node of
+a process with lanes belongs to a lane. Sequence flows never leave their pool.
+
 ## Auto-layout coverage and limits
 
 `layout` covers the full range of everyday BPMN. On top of plain bpmn-auto-layout
 (single-pool flows) the skill adds:
 
-- **Collaboration:** every pool is laid out, stacked vertically in its own band,
-  with message flows routed between pools. (Plain bpmn-auto-layout does only the
-  first participant; the skill lays out each process and assembles the pools.)
-- **Lanes (swimlanes):** nodes are re-stacked into their lane's horizontal band,
-  lane shapes are drawn, and edges are re-routed orthogonally.
+- **Collaboration:** every pool is drawn, black-box pools included (on top),
+  stacked vertically with equal widths. Message flows are drawn between the
+  borders of the shapes they join and routed around the nodes in between.
+  (Plain bpmn-auto-layout does only the first participant and no lanes; the skill
+  has its own swimlane layout for collaborations and processes with lanes.)
+- **Lanes (swimlanes):** lanes are bands that fill their pool; each node sits in
+  its lane. Columns follow the longest path from the start (loops ignored), and
+  each branch of a gateway gets its own row in the lane, so nothing overlaps.
+- **Edges** are routed orthogonally on a grid: sequence flows stay inside their
+  pool, never cross a task/event/gateway, avoid sharing a segment, and loops go
+  around the nodes. Data objects/stores sit in the lane of the node that uses
+  them, with their associations routed the same way.
 - **Sub-processes** get their own **drill-down diagram page** - a separate
   `bpmndi:BPMNDiagram` plane whose `bpmnElement` is the sub-process, with the
   inner nodes laid out in their own coordinate space (exactly how Camunda stores
@@ -164,8 +189,14 @@ Remaining limits:
 - **Groups** are not auto-placed - a group is a purely visual rectangle with no
   membership in the model, so there's nothing to size it from. Add one in a
   modeler if it's needed.
-- Auto-placement of pools, lanes, data objects, and annotations is **approximate**:
-  valid and clean, but a user may want to nudge spacing in a modeler. Say so.
+- **Re-sync with pools or lanes:** an existing drawing is kept, but a new node is
+  not yet placed inside its lane or pool. After such an edit, run
+  `layout --rebuild` (it re-lays-out the whole diagram - say so); `validate`
+  reports any node left outside its lane.
+- **Nested lanes** (`childLaneSet`) are drawn only at the top level; **vertical
+  pools** are not generated; **labels** (`BPMNLabel`) are left to the modeler.
+- Text annotations are placed **approximately** and may sit outside the lane; a
+  user may want to nudge spacing in a modeler. Say so.
 
 ## Control-flow pitfalls (run `lint`)
 

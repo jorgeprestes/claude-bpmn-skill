@@ -164,3 +164,15 @@ são convenções:
 4. Atualizar `SKILL.md`, `references/bpmn-reference.md` e esta spec (status).
 5. Revisão independente (skill `revisao`, em subagente).
 6. Refazer o exercício do restaurante com a skill corrigida, no repositório de estudos.
+
+## Notas de implementação
+
+- Ao rodar todos os fixtures, apareceu uma regressão fora dos exemplos de aceite. Antes, o
+  `bpmn-auto-layout` posicionava os objetos de dados de cada piscina. Com o layout novo, eles
+  deixaram de ser desenhados numa colaboração e depois passaram a cair fora da piscina.
+- A correção foi tratar objetos e depósitos de dados como itens do layout: eles ficam na coluna e
+  na raia do nó que os usa, numa linha própria, e as associações são roteadas pelo mesmo roteador.
+- O `nudge` passou a ignorar piscinas e raias, porque são contêineres e não obstáculos.
+- Há um teste de regressão em `collaboration.test.mjs` com o fixture `collab-data.bpmn`.
+- `bad-events.bpmn` continua sem desenhar o fluxo que sai do evento de fim. É um processo simples,
+  que vai pelo `bpmn-auto-layout` como antes. O comportamento já existia e fica fora desta spec.

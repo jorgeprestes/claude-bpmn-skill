@@ -56,7 +56,11 @@ async function validate(path) {
     console.log(`Overlapping shapes (${r.overlaps.length}) - the diagram will look broken; re-run \`layout --rebuild\`:`);
     for (const o of r.overlaps.slice(0, 12)) console.log(`  - ${o}`);
   }
-  if (r.ok) console.log('VALID: parses cleanly, every flow element has a shape, and no shapes overlap.');
+  if (r.outside.length) {
+    console.log(`Shapes outside their lane or pool (${r.outside.length}) - re-run \`layout --rebuild\`:`);
+    for (const o of r.outside.slice(0, 12)) console.log(`  - ${o}`);
+  }
+  if (r.ok) console.log('VALID: parses cleanly; every flow element, pool, lane and message flow is drawn; no shapes overlap; every node sits inside its lane.');
   else process.exit(1);
 }
 
