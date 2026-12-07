@@ -1,6 +1,6 @@
 # Layout de colaboração com raias, piscina caixa-preta e fluxos de mensagem
 
-**Status:** aprovada pelo usuário em 07/12/2026.
+**Status:** aprovada pelo usuário em 07/12/2026; as duas últimas frases de "Exemplos de aceite" foram aprovadas pelo usuário em 07/12/2026, depois da revisão r1 (achados #1 e #2).
 **Classe:** intermediária. Muda o comportamento do `layout` (geração do zero) e deixa o `validate`
 mais rigoroso. Não mexe em dado irreversível, e um `git revert` desfaz tudo. O `validate` mais
 rigoroso muda o contrato num ponto: um arquivo que hoje passa como VALID pode passar a ser
@@ -110,6 +110,8 @@ são convenções:
 - Gerar o layout duas vezes produz o mesmo arquivo.
 - O validate reprova piscina, raia ou fluxo de mensagem sem desenho.
 - O validate reprova elemento desenhado fora da sua raia.
+- O validate reprova raia desenhada fora da sua piscina.
+- Todo objeto de dados de uma colaboração aparece dentro da sua piscina, com a sua associação.
 
 ## Critérios de aceite
 

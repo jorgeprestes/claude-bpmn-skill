@@ -51,7 +51,7 @@ test('a laid-out collaboration validates clean', async () => {
   assert.equal(v.ok, true, JSON.stringify(v));
 });
 
-test('data objects in a collaboration are drawn inside their pool, with their association', async () => {
+test('Todo objeto de dados de uma colaboração aparece dentro da sua piscina, com a sua associação.', async () => {
   const out = await layoutModel(fixture('collab-data.bpmn'));
   const { defs } = await parseBpmn(out);
   const plane = (defs.diagrams || []).find((d) => d.plane && d.plane.bpmnElement && d.plane.bpmnElement.id === 'C').plane;
