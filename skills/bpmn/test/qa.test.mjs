@@ -33,3 +33,14 @@ test('real exported fixtures parse and validate', async () => {
     assert.equal(v.ok, true, `${name}: ${JSON.stringify(v)}`);
   }
 });
+
+// Review r1, #3: the stricter validate (pools, lanes, message flows, nodes inside
+// their lane) must accept a valid modeler-style drawing, including a boundary
+// event whose box crosses the lane border.
+test('a modeler-style export with pools, lanes and a boundary event on the lane border validates', async () => {
+  const xml = fixture('modeler-lanes.bpmn');
+  const v = await validateModel(xml);
+  assert.equal(v.ok, true, JSON.stringify(v));
+  const again = await validateModel(await layoutModel(xml)); // default layout = resync, keeps the drawing
+  assert.equal(again.ok, true, JSON.stringify(again));
+});

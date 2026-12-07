@@ -143,7 +143,9 @@ The reliable loop is then **edit semantics -> regenerate layout -> validate -> l
    **Pools and lanes:** re-sync does not yet place a *new* node inside its lane
    or pool. After adding nodes to a diagram that has pools or lanes, run
    `layout --rebuild` (tell the user it re-lays-out the whole diagram);
-   `validate` reports a node left outside its lane.
+   `validate` reports what is off: in a collaboration the new node is listed as
+   missing (it is not drawn), in a process with lanes a node may be listed as
+   outside its lane (the new one, or an existing one shifted to make room).
 
 3. **Validate.** Confirm it parses; every flow element, pool (black-box pools
    too), lane and message flow got a shape; no shapes overlap; and every node sits

@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const fixture = (name) => readFileSync(join(here, 'fixtures', name), 'utf-8');
 
 const COLLABS = ['collab-lanes-blackbox.bpmn', 'collab.bpmn', 'collab-uneven.bpmn'];
-const LANED = ['collab-lanes-blackbox.bpmn', 'lanes-branches.bpmn', 'lanes.bpmn'];
+const LANED = ['collab-lanes-blackbox.bpmn', 'lanes-branches.bpmn', 'lanes.bpmn', 'lanes-boundary.bpmn', 'big-lanes.bpmn'];
 const ALL = [...new Set([...COLLABS, ...LANED])];
 
 const type = (el) => el.$type.split(':').pop();
@@ -272,4 +272,17 @@ test('O validate reprova raia desenhada fora da sua piscina.', async () => {
   const v = await validateModel((await moddle.toXML(defs, { format: true })).xml);
   assert.equal(v.ok, false);
   assert.ok(v.outside.some((m) => m.includes('#L_Reception]') && m.includes('Pool_Shop')), JSON.stringify(v.outside));
+});
+
+// Regression (review r1, #5): boundary events on a host stay on its border and
+// do not overlap each other.
+test('boundary events sit on their host border without overlapping', async () => {
+  const d = await laid('lanes-boundary.bpmn');
+  const host = b(d.shapes.get('T'));
+  const bds = ['B0', 'B1', 'B2', 'B3'].map((id) => b(d.shapes.get(id)));
+  for (const [i, r] of bds.entries()) {
+    const c = center(r);
+    assert.ok(onBorder(c, host), `B${i} centre on the host border`);
+    for (const o of bds.slice(i + 1)) assert.ok(!overlap(r, o), `B${i} overlaps another boundary event`);
+  }
 });

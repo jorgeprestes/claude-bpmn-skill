@@ -191,8 +191,9 @@ Remaining limits:
   modeler if it's needed.
 - **Re-sync with pools or lanes:** an existing drawing is kept, but a new node is
   not yet placed inside its lane or pool. After such an edit, run
-  `layout --rebuild` (it re-lays-out the whole diagram - say so); `validate`
-  reports any node left outside its lane.
+  `layout --rebuild` (it re-lays-out the whole diagram - say so). `validate`
+  lists the new node as missing in a collaboration, or a node (new, or an
+  existing one shifted to make room) as outside its lane in a process with lanes.
 - **Nested lanes** (`childLaneSet`) are drawn only at the top level; **vertical
   pools** are not generated; **labels** (`BPMNLabel`) are left to the modeler.
 - Text annotations are placed **approximately** and may sit outside the lane; a

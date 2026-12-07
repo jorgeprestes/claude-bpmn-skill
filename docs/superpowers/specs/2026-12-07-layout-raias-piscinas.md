@@ -151,10 +151,16 @@ são convenções:
 ## Riscos
 
 - O algoritmo novo pode desenhar pior que o `bpmn-auto-layout` em processos grandes com raias.
-  Mitigação: o fixture `big-process.bpmn` dos evals entra na checagem de sobreposição e de
-  cruzamento. Volta: `git revert` do commit do layout.
+  Mitigação: o fixture `big-lanes.bpmn` (127 elementos em 5 raias, gerado por
+  `evals/gen-big-lanes.mjs`) entra em todos os testes de geometria, inclusive os de sobreposição e
+  de cruzamento. O `big-process.bpmn` dos evals, citado na versão aprovada, não serve: não tem raia e
+  vai pelo `bpmn-auto-layout` (achado #4 da revisão). Volta: `git revert` do commit do layout.
 - O `validate` mais rigoroso pode reprovar arquivos de outras ferramentas que omitem a forma da raia.
-  Mitigação: a mensagem de erro diz o que falta, e o `layout --rebuild` resolve.
+  Mitigação: a mensagem de erro diz o que falta, e o `layout --rebuild` resolve. O teste
+  "a modeler-style export with pools, lanes and a boundary event on the lane border validates"
+  (`qa.test.mjs`, fixture `modeler-lanes.bpmn`, escrito no formato de exportação de modelador)
+  garante que um desenho válido continua aprovado. Para o evento de borda, que fica sobre a borda do
+  hospedeiro, o `validate` confere só o centro dele dentro da raia.
 
 ## Plano
 
@@ -174,5 +180,24 @@ são convenções:
   na raia do nó que os usa, numa linha própria, e as associações são roteadas pelo mesmo roteador.
 - O `nudge` passou a ignorar piscinas e raias, porque são contêineres e não obstáculos.
 - Há um teste de regressão em `collaboration.test.mjs` com o fixture `collab-data.bpmn`.
-- `bad-events.bpmn` continua sem desenhar o fluxo que sai do evento de fim. É um processo simples,
-  que vai pelo `bpmn-auto-layout` como antes. O comportamento já existia e fica fora desta spec.
+- `bad-events.bpmn` (fixture de lint, com um fluxo saindo do evento de fim) continua sem desenho
+  depois do `layout --rebuild`: o `validate` lista todos os elementos como sem forma, igual na
+  `main`. É um processo simples, que vai pelo `bpmn-auto-layout` como antes. Fica fora desta spec.
+- Efeito no resync, que a spec dizia não tocar: as mudanças no `nudge` e no `placeExtras` também
+  valem para ele. A geometria existente continua igual; muda só onde entram os elementos novos.
+  Numa colaboração, objetos de dados e anotações novos passam a ser desenhados no plano da
+  colaboração, e um nó novo não é mais empurrado para fora das raias pelo `nudge`.
+- Eventos de borda: dois na borda de baixo, dois na de cima, depois direita e esquerda, sem
+  sobreposição (achado #5 da revisão; teste "boundary events sit on their host border without
+  overlapping").
+
+## Depois, com gatilho
+
+- Resync que põe o nó novo na raia certa. Gatilho: a próxima spec, já prevista no escopo.
+- Anotação de texto numa colaboração pode ficar sobre a borda de cima da piscina, e a associação
+  pode dividir um trecho com um fluxo. Gatilho: um modelo real com anotação ficar ilegível.
+- Com duas piscinas caixa-preta, o fluxo de mensagem da piscina de baixo atravessa a do meio.
+  Gatilho: um exercício com dois participantes externos.
+- Trechos curtos divididos entre setas em processos grandes, ou quando mais de três fluxos chegam
+  a um mesmo evento. Hoje é custo no roteador, não proibição. Gatilho: o caso aparecer num modelo
+  de estudo.

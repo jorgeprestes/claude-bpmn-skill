@@ -735,9 +735,9 @@ const isBoundary = (el) => shortType(el) === 'BoundaryEvent';
 
 // Sides a sequence flow may use: tasks and events leave right / enter left
 // (top and bottom cost extra); gateways use right, top and bottom freely.
-function sourcePorts(el, r) {
+function sourcePorts(el, r, edge) {
   const p = portsOf(r);
-  if (isBoundary(el)) return [{ ...p.bottom, cost: 0 }];
+  if (isBoundary(el)) return [{ ...(p[edge] || p.bottom), cost: 0 }];
   const side = isGatewayEl(el) ? 0 : 4;
   return [{ ...p.right, cost: 0 }, { ...p.top, cost: side }, { ...p.bottom, cost: side }];
 }
@@ -891,15 +891,25 @@ function layoutSwimlaneProcess(proc) {
     top += band.height;
   }
   const height = top;
-  // boundary events sit on the bottom edge of their host, side by side
+  // boundary events sit on their host's border, without overlapping each other:
+  // two on the bottom edge, two on the top edge, then the right and left edges
   const perHost = new Map();
+  const edgeOf = new Map();
   for (const bd of boundaries) {
     const host = boxes.get(bd.attachedToRef.id);
     if (!host) continue;
     const k = perHost.get(bd.attachedToRef.id) || 0;
     perHost.set(bd.attachedToRef.id, k + 1);
-    const cx = host.x + host.width / 2 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 40;
-    const b = { x: cx - 18, y: host.y + host.height - 18, width: 36, height: 36 };
+    const hx = host.x + host.width / 2, hy = host.y + host.height / 2;
+    const dx = Math.min(20, Math.max(0, host.width / 2 - 18)); // keeps centres on the grid
+    const slots = [
+      ['bottom', hx - dx, host.y + host.height], ['bottom', hx + dx, host.y + host.height],
+      ['top', hx - dx, host.y], ['top', hx + dx, host.y],
+      ['right', host.x + host.width, hy], ['left', host.x, hy],
+    ];
+    const [edge, cx, cy] = slots[k % slots.length];
+    edgeOf.set(bd.id, edge);
+    const b = { x: cx - 18, y: cy - 18, width: 36, height: 36 };
     boxes.set(bd.id, b);
     shapes.push({ el: bd, ...b });
   }
@@ -912,7 +922,7 @@ function layoutSwimlaneProcess(proc) {
   for (const f of ordered) {
     const a = boxes.get(f.sourceRef.id), b = boxes.get(f.targetRef.id);
     if (!a || !b) continue;
-    const pts = route(g, sourcePorts(f.sourceRef, a), targetPorts(f.targetRef, b)) || fallbackRoute(a, b);
+    const pts = route(g, sourcePorts(f.sourceRef, a, edgeOf.get(f.sourceRef.id)), targetPorts(f.targetRef, b)) || fallbackRoute(a, b);
     occupy(g, pts);
     edges.push({ el: f, points: pts });
   }
@@ -1348,7 +1358,11 @@ export async function validateModel(xml) {
         if (pb && !contains(pb, lb)) outside.push(`${label(lane)} is outside pool ${label(pool)}`);
         for (const ref of lane.flowNodeRef || []) {
           const nb = bounds.get(ref.id);
-          if (nb && !contains(lb, nb)) outside.push(`${label(ref)} is outside lane ${label(lane)}`);
+          // a boundary event straddles its host's border: its centre must be in the lane
+          const inLane = nb && (shortType(ref) === 'BoundaryEvent'
+            ? contains(lb, { x: nb.x + nb.width / 2, y: nb.y + nb.height / 2, width: 0, height: 0 })
+            : contains(lb, nb));
+          if (nb && !inLane) outside.push(`${label(ref)} is outside lane ${label(lane)}`);
         }
       }
     }
