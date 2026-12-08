@@ -1,6 +1,6 @@
 # Layout sem cruzamento evitável entre setas
 
-**Status:** implementada em 08/12/2026; revisão rodada 1 Pendente (1 P1, corrigido), aguardando rodada 2. Aprovada pelo usuário em 08/12/2026, com os cinco exemplos de aceite propostos e o uso de `collab-lanes-blackbox.bpmn` como fixture vermelho.
+**Status:** implementada em 08/12/2026; revisão rodada 1 Pendente (1 P1, corrigido), rodada 2 Aprovado. Aprovada pelo usuário em 08/12/2026, com os cinco exemplos de aceite propostos e o uso de `collab-lanes-blackbox.bpmn` como fixture vermelho.
 **Classe:** intermediária. Muda o desenho gerado pelo `layout` (geração do zero de colaboração e de
 processo com raias). Não mexe em dado irreversível, não muda o contrato do `validate` nem o caminho
 de resync, e um `git revert` desfaz tudo.
@@ -199,5 +199,9 @@ trecho dividido entre setas e sem seta atravessando elemento.
 - Um fixture em que a guarda do reparo "sem aumentar o trecho dividido" decida o desenho (hoje
   nenhum a faz agir; revisão rodada 1, achado #3). Gatilho: qualquer mudança na condição de aceite
   do reparo.
+- Fluxo de mensagem que poderia contornar por fora, com desvio bem menor que ~600 px, e ainda cruza
+  um fluxo de sequência (revisão rodada 2, achado #9: `f2 x M1` no caso da tarefa com evento de
+  borda, que custaria uns 190 px). O custo de cruzar vale para os fluxos de sequência, e os de
+  mensagem são roteados antes, sem esse custo. Gatilho: um desenho real com esse cruzamento.
 - Cruzamento entre fluxos de mensagem de duas piscinas caixa-preta empilhadas. Gatilho: o mesmo da
   spec anterior, um exercício com dois participantes externos.
