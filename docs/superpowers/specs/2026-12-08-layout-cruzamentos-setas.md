@@ -1,6 +1,6 @@
 # Layout sem cruzamento evitável entre setas
 
-**Status:** implementada em 08/12/2026; revisão rodada 1 Pendente (1 P1, corrigido), rodada 2 Aprovado. Aprovada pelo usuário em 08/12/2026, com os cinco exemplos de aceite propostos e o uso de `collab-lanes-blackbox.bpmn` como fixture vermelho.
+**Status:** implementada em 08/12/2026; revisão rodada 1 Pendente (1 P1, corrigido), rodada 2 Aprovado. Sexto exemplo de aceite (tarefa com evento de borda) aprovado pelo usuário em 08/12/2026, depois da revisão rodada 2. Aprovada pelo usuário em 08/12/2026, com os cinco exemplos de aceite propostos e o uso de `collab-lanes-blackbox.bpmn` como fixture vermelho.
 **Classe:** intermediária. Muda o desenho gerado pelo `layout` (geração do zero de colaboração e de
 processo com raias). Não mexe em dado irreversível, não muda o contrato do `validate` nem o caminho
 de resync, e um `git revert` desfaz tudo.
@@ -93,6 +93,7 @@ trecho dividido entre setas e sem seta atravessando elemento.
 - Um retorno não cruza os fluxos de mensagem que descem até as tarefas da sua raia.
 - O ramo que troca mensagem com a piscina de cima fica acima do ramo direto do mesmo gateway.
 - Nenhum diagrama de teste com raias ganha cruzamento ou trecho dividido em relação à versão 1.4.0.
+- Na tarefa com evento de borda, o caminho normal fica na linha da tarefa mesmo quando a exceção avisa a piscina de cima.
 
 ## Critérios de aceite
 
