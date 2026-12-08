@@ -140,14 +140,23 @@ The reliable loop is then **edit semantics -> regenerate layout -> validate -> l
    `--rebuild` only when the user explicitly wants the entire diagram re-laid-out
    from scratch (this discards any manual positioning - say so).
 
-3. **Validate.** Confirm it parses, every flow element got a shape, and no shapes
-   overlap:
+   **Pools and lanes:** re-sync does not yet place a *new* node inside its lane
+   or pool. After adding nodes to a diagram that has pools or lanes, run
+   `layout --rebuild` (tell the user it re-lays-out the whole diagram);
+   `validate` reports what is off: in a collaboration the new node is listed as
+   missing (it is not drawn), in a process with lanes a node may be listed as
+   outside its lane (the new one, or an existing one shifted to make room).
+
+3. **Validate.** Confirm it parses; every flow element, pool (black-box pools
+   too), lane and message flow got a shape; no shapes overlap; and every node sits
+   inside its lane and every lane inside its pool:
    ```bash
    node "<SKILL_DIR>/scripts/bpmn-tool.mjs" validate out.bpmn
    ```
    Fix anything it flags (dangling refs surface as parse warnings; missing shapes
    usually mean you skipped `layout`; overlaps are checked per diagram plane, so a
-   real overlap means a crowded layout - re-run `layout --rebuild`).
+   real overlap means a crowded layout - re-run `layout --rebuild`; a node
+   outside its lane also calls for `layout --rebuild`).
 
 4. **Lint the control flow** - especially when you added or rewired gateways and
    branches:
@@ -182,10 +191,21 @@ habits that make diagrams readable:
 
 `layout` handles the full range of everyday BPMN, not just single-pool flows:
 
-- **Collaborations:** every pool is laid out, stacked vertically, with message
-  flows routed between them (not just the first participant).
-- **Lanes (swimlanes):** nodes are placed in their lane's horizontal band and the
-  lane shapes are drawn.
+- **Collaborations:** every pool is drawn, including black-box pools (a
+  participant with no process), stacked vertically with black-box pools on top.
+  Every message flow is drawn, with its ends on the borders of the two shapes it
+  joins (a pool or an element), routed around the nodes in between.
+- **Lanes (swimlanes):** lanes are drawn as bands that fill their pool, and each
+  node sits inside the lane that lists it. Inside a lane, each branch of a gateway
+  gets its own row, so branches never stack on top of each other.
+- **Edges:** sequence flows are orthogonal, stay inside their pool, never cross a
+  task, event or gateway, and avoid sharing a segment. Flow runs left to right;
+  only loops point back, and they go around the nodes.
+- **Norm vs. convention:** drawing every pool, lane and message flow, keeping
+  lanes inside their pool and nodes inside their lane, sequence flows inside
+  their pool and message flows between pools is the OMG BPMN 2.0.2 norm. Left to
+  right, one row per branch, black-box pools on top and loops around the nodes are
+  modelling conventions the layout follows. Say which is which if asked.
 - **Sub-processes** get their own **drill-down diagram page** (a separate
   `BPMNDiagram` plane), exactly like a Camunda export: the sub-process shows as a
   box on the main canvas, and you "open" it to see its inner steps laid out on
@@ -199,8 +219,14 @@ Remaining limits, worth stating honestly when a request leans on them:
 - **Groups** are not auto-placed (a group is a purely visual rectangle with no
   membership in the model, so there's nothing to size it from). Add one in a
   modeler if needed.
-- Auto-placement of pools, lanes, data objects, and annotations is **approximate**
-  - clean and valid, but a user may want to nudge spacing in a modeler.
+- **Re-sync with pools or lanes** keeps the existing drawing but does not place a
+  new node inside its lane or pool yet: use `layout --rebuild` after such an edit.
+- **Nested lanes** (`childLaneSet`): only the top-level lanes are drawn.
+- **Vertical pools** are not generated (pools and lanes are always horizontal).
+- **Labels** (`BPMNLabel`) are not positioned; modelers place them by default.
+- Text annotations are placed **approximately** next to their element and may sit
+  outside the lane; data objects/stores sit in the lane of the node that uses
+  them. A user may want to nudge spacing in a modeler.
 
 Details and workarounds are in `references/bpmn-reference.md`.
 
@@ -210,7 +236,7 @@ Details and workarounds are in `references/bpmn-reference.md`.
 |---|---|
 | `summarize <file> [--json]` | Structured outline of the process(es), for explaining or for understanding before an edit |
 | `layout <in> [out] [--rebuild]` | Sync the diagram to the semantics: preserve & update existing DI, or generate it if absent. `--rebuild` re-lays-out from scratch |
-| `validate <file>` | Parse, report warnings, flag any flow element missing a shape or any per-plane overlapping shapes |
+| `validate <file>` | Parse, report warnings, flag any flow element, pool, lane or message flow missing a shape, any per-plane overlapping shapes, and any node outside its lane or lane outside its pool |
 | `lint <file>` | Find control-flow / structural bugs: gateway split/join mismatches, stuck-token gateways, unreachable nodes, dead ends, missing start/end, implicit splits, misdirected events, bad boundary hosts, unassigned lane nodes, intra-pool message flows |
 | `diff <a> <b>` | Semantic + structural diff: elements added/removed/renamed/retyped and sequence flows rewired (e.g. As-Is vs To-Be, or reviewing an edit) |
 | `find <file> <term>` | List flow elements whose name or type contains `term` (case-insensitive) - quick lookup before an edit |

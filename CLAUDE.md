@@ -60,11 +60,15 @@ default or sub-process collapsing.
 - Plain single process → `bpmn-auto-layout`'s `layoutProcess`. Note: this library
   **already** emits a separate `BPMNDiagram` plane per sub-process (Camunda-style
   drill-down). Keep those planes.
-- Collaboration → `generateCollaborationLayout`: lay out each pool's process in
-  isolation, stack pools in vertical bands, route message flows. (`layoutProcess`
-  only does the first participant, so this is built on top.)
-- Process with lanes → `generateLanedLayout`: take auto-layout's x positions,
-  re-stack nodes into lane bands, draw lane shapes, re-route edges orthogonally.
+- Collaboration or process with lanes → `generateSwimlaneLayout` (own code;
+  `layoutProcess` knows neither pools nor lanes). Per process,
+  `layoutSwimlaneProcess`: loops found by DFS; columns = longest path over the
+  other flows; each gateway branch opens a track, and tracks get rows inside
+  their lane; sequence flows routed by an A* orthogonal router on a 10px grid
+  (`route`) that avoids nodes and penalizes bends and shared segments. Pools are
+  stacked (black-box pools on top) and message flows routed over the whole
+  collaboration. Sub-process drill-down planes still come from `layoutProcess`.
+  Spec: `docs/superpowers/specs/2026-12-07-layout-raias-piscinas.md`.
 - `placeExtras` (runs after every path) places shapes/edges for data
   object/store references, text annotations, and associations.
 
@@ -72,7 +76,9 @@ default or sub-process collapsing.
 drill-down planes reuse the same local coordinate space as the main plane, so a
 global overlap check would false-positive (this is why the old code collapsed).
 A sub-process's children are required to have DI only when it's expanded inline or
-has a drill-down plane.
+has a drill-down plane. Participants (black-box too), message flows and top-level
+lanes must have DI as well, and `outside` lists a node outside the lane that lists
+it or a lane outside its pool.
 
 **`lintModel`** finds control-flow bugs that are valid XML: gateway split/join
 family mismatches (deadlock / token duplication), all-conditioned gateways with no

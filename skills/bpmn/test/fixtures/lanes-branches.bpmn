@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Process with lanes (no collaboration) where both branches of a gateway sit in
+     the same lane and the same column: they must not be stacked on one line. -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Defs_Branches" targetNamespace="http://example.com/bpmn">
+  <bpmn:process id="P_Branches" isExecutable="false">
+    <bpmn:laneSet id="LS_B">
+      <bpmn:lane id="L_Clerk" name="Clerk">
+        <bpmn:flowNodeRef>S1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Receive</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_Kind</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Small</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Large</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_Join</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L_Manager" name="Manager">
+        <bpmn:flowNodeRef>T_Approve</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>E1</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="S1" name="Request received" />
+    <bpmn:task id="T_Receive" name="Register request" />
+    <bpmn:exclusiveGateway id="G_Kind" name="Large request?" />
+    <bpmn:task id="T_Small" name="Handle small request" />
+    <bpmn:task id="T_Large" name="Prepare large request" />
+    <bpmn:exclusiveGateway id="G_Join" />
+    <bpmn:task id="T_Approve" name="Approve request" />
+    <bpmn:endEvent id="E1" name="Request closed" />
+    <bpmn:sequenceFlow id="B1" sourceRef="S1" targetRef="T_Receive" />
+    <bpmn:sequenceFlow id="B2" sourceRef="T_Receive" targetRef="G_Kind" />
+    <bpmn:sequenceFlow id="B3" name="no" sourceRef="G_Kind" targetRef="T_Small" />
+    <bpmn:sequenceFlow id="B4" name="yes" sourceRef="G_Kind" targetRef="T_Large" />
+    <bpmn:sequenceFlow id="B5" sourceRef="T_Small" targetRef="G_Join" />
+    <bpmn:sequenceFlow id="B6" sourceRef="T_Large" targetRef="G_Join" />
+    <bpmn:sequenceFlow id="B7" sourceRef="G_Join" targetRef="T_Approve" />
+    <bpmn:sequenceFlow id="B8" sourceRef="T_Approve" targetRef="E1" />
+  </bpmn:process>
+</bpmn:definitions>

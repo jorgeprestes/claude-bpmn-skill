@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Collaboration with a black-box pool, a white-box pool with 5 lanes, XOR loops
+     (one inside a lane, one across lanes), an inclusive split/join across lanes and
+     7 message flows (both directions, all touching the black-box pool). Semantics
+     only: the layout must generate the whole diagram. -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Defs_Shop" targetNamespace="http://example.com/bpmn">
+  <bpmn:collaboration id="Collab_Shop">
+    <bpmn:participant id="Pool_Customer" name="Customer" />
+    <bpmn:participant id="Pool_Shop" name="Repair shop" processRef="Process_Shop" />
+    <bpmn:messageFlow id="Msg_Arrival" name="arrival" sourceRef="Pool_Customer" targetRef="T_Greet" />
+    <bpmn:messageFlow id="Msg_Wait" name="please wait" sourceRef="T_WaitingRoom" targetRef="Pool_Customer" />
+    <bpmn:messageFlow id="Msg_Bay" name="bay assigned" sourceRef="T_ToBay" targetRef="Pool_Customer" />
+    <bpmn:messageFlow id="Msg_Request" name="repair request" sourceRef="Pool_Customer" targetRef="T_WriteUp" />
+    <bpmn:messageFlow id="Msg_Car" name="repaired car" sourceRef="T_HandOver" targetRef="Pool_Customer" />
+    <bpmn:messageFlow id="Msg_Invoice" name="invoice" sourceRef="T_Present" targetRef="Pool_Customer" />
+    <bpmn:messageFlow id="Msg_Payment" name="payment" sourceRef="Pool_Customer" targetRef="T_Charge" />
+  </bpmn:collaboration>
+  <bpmn:process id="Process_Shop" isExecutable="false">
+    <bpmn:laneSet id="LS_Shop">
+      <bpmn:lane id="L_Reception" name="Reception">
+        <bpmn:flowNodeRef>S_Arrive</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Greet</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_BayFree</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_WaitingRoom</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>E_BayFreed</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_JoinBay</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ToBay</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L_Advisor" name="Advisor">
+        <bpmn:flowNodeRef>G_JoinRequest</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_WriteUp</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_SendWorkshop</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_ReceiveDone</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_HandOver</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_Another</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_JoinCheck</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Check</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_Correct</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Present</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_Agrees</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Charge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>E_Done</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L_Cashier" name="Cashier">
+        <bpmn:flowNodeRef>T_Total</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_JoinFix</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Fix</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L_Mechanic" name="Mechanic">
+        <bpmn:flowNodeRef>G_Helper</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Repair</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_JoinRepair</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L_Apprentice" name="Apprentice">
+        <bpmn:flowNodeRef>T_Assist</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="S_Arrive" name="Customer arrives" />
+    <bpmn:task id="T_Greet" name="Greet customer" />
+    <bpmn:exclusiveGateway id="G_BayFree" name="Bay free?" />
+    <bpmn:task id="T_WaitingRoom" name="Send customer to waiting room" />
+    <bpmn:intermediateThrowEvent id="E_BayFreed" name="Bay freed" />
+    <bpmn:exclusiveGateway id="G_JoinBay" />
+    <bpmn:task id="T_ToBay" name="Take car to bay" />
+    <bpmn:exclusiveGateway id="G_JoinRequest" />
+    <bpmn:task id="T_WriteUp" name="Write up repair" />
+    <bpmn:task id="T_SendWorkshop" name="Send job to workshop" />
+    <bpmn:inclusiveGateway id="G_Helper" name="Needs apprentice?" />
+    <bpmn:task id="T_Repair" name="Repair car" />
+    <bpmn:task id="T_Assist" name="Assist mechanic" />
+    <bpmn:inclusiveGateway id="G_JoinRepair" />
+    <bpmn:task id="T_ReceiveDone" name="Receive finished job" />
+    <bpmn:task id="T_HandOver" name="Hand car to customer" />
+    <bpmn:exclusiveGateway id="G_Another" name="Another repair?" />
+    <bpmn:task id="T_Total" name="Compute invoice total" />
+    <bpmn:exclusiveGateway id="G_JoinCheck" />
+    <bpmn:task id="T_Check" name="Check invoice" />
+    <bpmn:exclusiveGateway id="G_Correct" name="Amount correct?" />
+    <bpmn:task id="T_Present" name="Present invoice" />
+    <bpmn:exclusiveGateway id="G_Agrees" name="Customer agrees?" />
+    <bpmn:exclusiveGateway id="G_JoinFix" />
+    <bpmn:task id="T_Fix" name="Fix invoice" />
+    <bpmn:task id="T_Charge" name="Charge customer" />
+    <bpmn:endEvent id="E_Done" name="Customer served" />
+    <bpmn:sequenceFlow id="F01" sourceRef="S_Arrive" targetRef="T_Greet" />
+    <bpmn:sequenceFlow id="F02" sourceRef="T_Greet" targetRef="G_BayFree" />
+    <bpmn:sequenceFlow id="F03" name="yes" sourceRef="G_BayFree" targetRef="G_JoinBay" />
+    <bpmn:sequenceFlow id="F04" name="no" sourceRef="G_BayFree" targetRef="T_WaitingRoom" />
+    <bpmn:sequenceFlow id="F05" sourceRef="T_WaitingRoom" targetRef="E_BayFreed" />
+    <bpmn:sequenceFlow id="F06" sourceRef="E_BayFreed" targetRef="G_JoinBay" />
+    <bpmn:sequenceFlow id="F07" sourceRef="G_JoinBay" targetRef="T_ToBay" />
+    <bpmn:sequenceFlow id="F08" sourceRef="T_ToBay" targetRef="G_JoinRequest" />
+    <bpmn:sequenceFlow id="F09" sourceRef="G_JoinRequest" targetRef="T_WriteUp" />
+    <bpmn:sequenceFlow id="F10" sourceRef="T_WriteUp" targetRef="T_SendWorkshop" />
+    <bpmn:sequenceFlow id="F11" sourceRef="T_SendWorkshop" targetRef="G_Helper" />
+    <bpmn:sequenceFlow id="F12" name="always" sourceRef="G_Helper" targetRef="T_Repair" />
+    <bpmn:sequenceFlow id="F13" name="if heavy job" sourceRef="G_Helper" targetRef="T_Assist" />
+    <bpmn:sequenceFlow id="F14" sourceRef="T_Repair" targetRef="G_JoinRepair" />
+    <bpmn:sequenceFlow id="F15" sourceRef="T_Assist" targetRef="G_JoinRepair" />
+    <bpmn:sequenceFlow id="F16" sourceRef="G_JoinRepair" targetRef="T_ReceiveDone" />
+    <bpmn:sequenceFlow id="F17" sourceRef="T_ReceiveDone" targetRef="T_HandOver" />
+    <bpmn:sequenceFlow id="F18" sourceRef="T_HandOver" targetRef="G_Another" />
+    <bpmn:sequenceFlow id="F19" name="yes" sourceRef="G_Another" targetRef="G_JoinRequest" />
+    <bpmn:sequenceFlow id="F20" name="no" sourceRef="G_Another" targetRef="T_Total" />
+    <bpmn:sequenceFlow id="F21" sourceRef="T_Total" targetRef="G_JoinCheck" />
+    <bpmn:sequenceFlow id="F22" sourceRef="G_JoinCheck" targetRef="T_Check" />
+    <bpmn:sequenceFlow id="F23" sourceRef="T_Check" targetRef="G_Correct" />
+    <bpmn:sequenceFlow id="F24" name="yes" sourceRef="G_Correct" targetRef="T_Present" />
+    <bpmn:sequenceFlow id="F25" name="no" sourceRef="G_Correct" targetRef="G_JoinFix" />
+    <bpmn:sequenceFlow id="F26" sourceRef="T_Present" targetRef="G_Agrees" />
+    <bpmn:sequenceFlow id="F27" name="yes" sourceRef="G_Agrees" targetRef="T_Charge" />
+    <bpmn:sequenceFlow id="F28" name="no" sourceRef="G_Agrees" targetRef="G_JoinFix" />
+    <bpmn:sequenceFlow id="F29" sourceRef="G_JoinFix" targetRef="T_Fix" />
+    <bpmn:sequenceFlow id="F30" sourceRef="T_Fix" targetRef="G_JoinCheck" />
+    <bpmn:sequenceFlow id="F31" sourceRef="T_Charge" targetRef="E_Done" />
+  </bpmn:process>
+</bpmn:definitions>

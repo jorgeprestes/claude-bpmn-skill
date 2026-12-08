@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Process with lanes; one task carries four boundary events, each starting its
+     own exception path in another lane. Every boundary event must sit on its
+     host's border. -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Defs_Bd" targetNamespace="http://example.com/bpmn">
+  <bpmn:process id="P_Bd" isExecutable="false">
+    <bpmn:laneSet id="LS_Bd">
+      <bpmn:lane id="L_Ops" name="Operations">
+        <bpmn:flowNodeRef>S</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>B0</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>B1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>B2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>B3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>E</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L_Sup" name="Support">
+        <bpmn:flowNodeRef>X0</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>X1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>X2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>X3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EX</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="S" name="Job received" />
+    <bpmn:task id="T" name="Run job" />
+    <bpmn:boundaryEvent id="B0" name="Timeout" attachedToRef="T" />
+    <bpmn:boundaryEvent id="B1" name="Error" attachedToRef="T" />
+    <bpmn:boundaryEvent id="B2" name="Cancel" attachedToRef="T" cancelActivity="false" />
+    <bpmn:boundaryEvent id="B3" name="Escalation" attachedToRef="T" />
+    <bpmn:endEvent id="E" name="Job done" />
+    <bpmn:task id="X0" name="Handle timeout" />
+    <bpmn:task id="X1" name="Handle error" />
+    <bpmn:task id="X2" name="Log cancel" />
+    <bpmn:task id="X3" name="Escalate" />
+    <bpmn:endEvent id="EX" name="Exception handled" />
+    <bpmn:sequenceFlow id="q1" sourceRef="S" targetRef="T" />
+    <bpmn:sequenceFlow id="q2" sourceRef="T" targetRef="E" />
+    <bpmn:sequenceFlow id="q3" sourceRef="B0" targetRef="X0" />
+    <bpmn:sequenceFlow id="q4" sourceRef="B1" targetRef="X1" />
+    <bpmn:sequenceFlow id="q5" sourceRef="B2" targetRef="X2" />
+    <bpmn:sequenceFlow id="q6" sourceRef="B3" targetRef="X3" />
+    <bpmn:sequenceFlow id="q7" sourceRef="X0" targetRef="EX" />
+    <bpmn:sequenceFlow id="q8" sourceRef="X1" targetRef="EX" />
+    <bpmn:sequenceFlow id="q9" sourceRef="X2" targetRef="EX" />
+    <bpmn:sequenceFlow id="q10" sourceRef="X3" targetRef="EX" />
+  </bpmn:process>
+</bpmn:definitions>

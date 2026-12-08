@@ -457,11 +457,40 @@ function normalizeFlowRefs(defs) {
   }
 }
 
-// --- Collaboration layout (bpmn-auto-layout only does the first pool) ---
+// --- Swimlane layout: collaborations (pools, black-box pools, message flows) and
+// processes with lanes. bpmn-auto-layout knows neither lanes nor pools, so these
+// are laid out here. A plain process (no lanes, no collaboration) still goes to
+// bpmn-auto-layout.
+//
+// Norm (OMG BPMN 2.0.2): every participant is drawn, black-box pools included;
+// lanes partition their pool; each node sits inside the lane that lists it;
+// sequence flows stay inside their pool; message flows join two pools, with their
+// ends on the shapes' borders.
+// Modelling conventions on top of the norm: flow runs left to right (only loops
+// point back); each branch of a gateway gets its own row inside the lane; edges
+// are orthogonal, go around nodes and avoid sharing a segment; black-box pools
+// sit above the pools that have a process.
 
-const POOL_LABEL_W = 30;
-const POOL_MARGIN = 30;
-const POOL_GAP = 60;
+const POOL_LABEL_W = 30;   // pool name band
+const LANE_LABEL_W = 30;   // lane name band
+const PAD = 30;            // free space between the label bands and the first column
+const COL_W = 150;         // column pitch (a task is 100 wide: 50 left for edges)
+const ROW_H = 120;         // row pitch inside a lane
+const BAND_PAD = 20;       // space above the first and below the last row of a lane
+const BLACKBOX_H = 100;    // height of a black-box pool
+const POOL_GAP = 60;       // vertical gap between pools
+const MIN_POOL_W = 600;
+const GRID = 10;           // routing grid; all node centres and borders of lanes/pools sit on it
+const CLEAR = 5;           // extra clearance around a node for routing
+const BEND = 8;            // cost of a bend, in grid steps
+const SHARE = 30;          // cost of running along another edge
+const CROSS = 3;           // cost of crossing another edge
+
+const lanesOf = (proc) => {
+  const out = [];
+  for (const ls of proc.laneSets || []) for (const lane of ls.lanes || []) out.push(lane);
+  return out;
+};
 
 function allElementsById(defs) {
   const map = new Map();
@@ -497,26 +526,13 @@ function readPlaneCoords(plane) {
   return { shapes, edges };
 }
 
-const bboxOf = (shapes) => {
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const s of shapes) {
-    minX = Math.min(minX, s.x); minY = Math.min(minY, s.y);
-    maxX = Math.max(maxX, s.x + s.width); maxY = Math.max(maxY, s.y + s.height);
-  }
-  return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
-};
-
-function addShapeAbs(moddle, plane, el, b, isExpanded) {
-  const shape = moddle.create('bpmndi:BPMNShape', { id: el.id + '_di', bpmnElement: el, bounds: moddle.create('dc:Bounds', b) });
-  if (isExpanded) shape.isExpanded = true;
-  plane.planeElement.push(shape);
-}
-
 function addPlaneCoords(moddle, plane, elemById, data, dx, dy) {
   for (const s of data.shapes) {
     const el = elemById.get(s.id);
     if (!el) continue;
-    addShapeAbs(moddle, plane, el, { x: s.x + dx, y: s.y + dy, width: s.width, height: s.height }, s.isExpanded);
+    const shape = moddle.create('bpmndi:BPMNShape', { id: el.id + '_di', bpmnElement: el, bounds: moddle.create('dc:Bounds', { x: s.x + dx, y: s.y + dy, width: s.width, height: s.height }) });
+    if (s.isExpanded) shape.isExpanded = true;
+    plane.planeElement.push(shape);
   }
   for (const e of data.edges) {
     const el = elemById.get(e.id);
@@ -535,152 +551,532 @@ async function singleProcessXml(semXml, processId) {
   return xml;
 }
 
-async function generateCollaborationLayout(semXml, layoutProcess) {
-  const moddle = new BpmnModdle();
-  const { rootElement: defs } = await moddle.fromXML(semXml);
-  const collab = (defs.rootElements || []).find((r) => shortType(r) === 'Collaboration');
-  const elemById = allElementsById(defs);
+// --- Orthogonal router on a grid (A*, with bend / shared-segment costs) ---
 
-  const collabPlane = moddle.create('bpmndi:BPMNPlane', { id: 'BPMNPlane_' + collab.id, bpmnElement: collab, planeElement: [] });
-  defs.diagrams = [moddle.create('bpmndi:BPMNDiagram', { id: 'BPMNDiagram_' + collab.id, plane: collabPlane })];
+const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]]; // right, down, left, up
 
-  const pools = [];
-  let cursorY = 0;
-  for (const p of collab.participants || []) {
-    if (!p.processRef) continue; // empty pool (black box): drawn separately if needed
-    const laidXml = await layoutProcess(await singleProcessXml(semXml, p.processRef.id));
-    const lm = new BpmnModdle();
-    const { rootElement: laid } = await lm.fromXML(laidXml);
-
-    const mainPlane = (laid.diagrams || []).find((d) => d.plane && d.plane.bpmnElement && d.plane.bpmnElement.id === p.processRef.id);
-    const main = mainPlane ? readPlaneCoords(mainPlane.plane) : { shapes: [], edges: [] };
-    const bb = bboxOf(main.shapes);
-    const dx = POOL_LABEL_W + POOL_MARGIN - (isFinite(bb.minX) ? bb.minX : 0);
-    const dy = cursorY + POOL_MARGIN - (isFinite(bb.minY) ? bb.minY : 0);
-
-    const poolW = (isFinite(bb.width) ? bb.width : 200) + POOL_MARGIN * 2 + POOL_LABEL_W;
-    const poolH = (isFinite(bb.height) ? bb.height : 100) + POOL_MARGIN * 2;
-    const pool = moddle.create('bpmndi:BPMNShape', {
-      id: p.id + '_di', bpmnElement: p, isHorizontal: true,
-      bounds: moddle.create('dc:Bounds', { x: 0, y: cursorY, width: poolW, height: poolH }),
-    });
-    collabPlane.planeElement.push(pool);
-    pools.push(pool);
-
-    addPlaneCoords(moddle, collabPlane, elemById, main, dx, dy);
-
-    // sub-process drill-down pages: keep their own coordinate space (own page)
-    for (const d of laid.diagrams || []) {
-      if (!d.plane || !d.plane.bpmnElement || d.plane.bpmnElement.id === p.processRef.id) continue;
-      const sub = elemById.get(d.plane.bpmnElement.id);
-      if (!sub) continue;
-      const subPlane = moddle.create('bpmndi:BPMNPlane', { id: 'BPMNPlane_' + sub.id, bpmnElement: sub, planeElement: [] });
-      addPlaneCoords(moddle, subPlane, elemById, readPlaneCoords(d.plane), 0, 0);
-      defs.diagrams.push(moddle.create('bpmndi:BPMNDiagram', { id: 'BPMNDiagram_' + sub.id, plane: subPlane }));
+class MinHeap {
+  constructor() { this.a = []; }
+  get size() { return this.a.length; }
+  push(item) {
+    const a = this.a; a.push(item);
+    let i = a.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (MinHeap.less(a[i], a[p])) { [a[i], a[p]] = [a[p], a[i]]; i = p; } else break;
     }
-
-    cursorY += poolH + POOL_GAP;
   }
-
-  // equalize pool widths so the diagram has clean, aligned right edges
-  if (pools.length) {
-    const maxW = Math.max(...pools.map((p) => p.bounds.width));
-    for (const p of pools) p.bounds.width = maxW;
+  pop() {
+    const a = this.a; const top = a[0]; const last = a.pop();
+    if (a.length) {
+      a[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1, r = l + 1;
+        let m = i;
+        if (l < a.length && MinHeap.less(a[l], a[m])) m = l;
+        if (r < a.length && MinHeap.less(a[r], a[m])) m = r;
+        if (m === i) break;
+        [a[i], a[m]] = [a[m], a[i]]; i = m;
+      }
+    }
+    return top;
   }
-
-  // message flows between pools
-  const boundsIn = (id) => { const s = collabPlane.planeElement.find((pe) => pe.bpmnElement && pe.bpmnElement.id === id && pe.bounds); return s ? s.bounds : null; };
-  for (const mf of collab.messageFlows || []) {
-    const s = boundsIn(mf.sourceRef && mf.sourceRef.id);
-    const t = boundsIn(mf.targetRef && mf.targetRef.id);
-    if (!s || !t) continue;
-    const [from, to] = s.y <= t.y
-      ? [{ x: s.x + s.width / 2, y: s.y + s.height }, { x: t.x + t.width / 2, y: t.y }]
-      : [{ x: s.x + s.width / 2, y: s.y }, { x: t.x + t.width / 2, y: t.y + t.height }];
-    const waypoint = [moddle.create('dc:Point', from), moddle.create('dc:Point', to)];
-    collabPlane.planeElement.push(moddle.create('bpmndi:BPMNEdge', { id: mf.id + '_di', bpmnElement: mf, waypoint }));
-  }
-
-  const { xml } = await moddle.toXML(defs, { format: true });
-  return xml;
+  static less(x, y) { return x[0] < y[0] || (x[0] === y[0] && x[1] < y[1]); }
 }
 
-// --- Laned (swimlane) layout: bpmn-auto-layout ignores lanes entirely ---
+// A routing area: a grid over a rectangle, the cells covered by nodes, and the
+// cells already used by routed edges (per orientation).
+function makeGrid(x0, y0, x1, y1) {
+  const W = Math.round((x1 - x0) / GRID) + 1;
+  const H = Math.round((y1 - y0) / GRID) + 1;
+  return { x0, y0, W, H, blocked: new Uint8Array(W * H), occH: new Uint16Array(W * H), occV: new Uint16Array(W * H) };
+}
+const gIdx = (g, gx, gy) => gy * g.W + gx;
+const toGx = (g, x) => Math.round((x - g.x0) / GRID);
+const toGy = (g, y) => Math.round((y - g.y0) / GRID);
+const inGrid = (g, gx, gy) => gx >= 0 && gy >= 0 && gx < g.W && gy < g.H;
 
-const LANE_LABEL_W = 30;
-const LANE_PAD = 20;
-const LANE_H = 150;
+function blockRect(g, r) {
+  const ax = Math.ceil((r.x - CLEAR - g.x0) / GRID), bx = Math.floor((r.x + r.width + CLEAR - g.x0) / GRID);
+  const ay = Math.ceil((r.y - CLEAR - g.y0) / GRID), by = Math.floor((r.y + r.height + CLEAR - g.y0) / GRID);
+  for (let gy = Math.max(0, ay); gy <= Math.min(g.H - 1, by); gy++) {
+    for (let gx = Math.max(0, ax); gx <= Math.min(g.W - 1, bx); gx++) g.blocked[gIdx(g, gx, gy)] = 1;
+  }
+}
 
-const lanesOf = (proc) => {
+// Mark the grid cells a polyline runs over, so later edges avoid sharing them.
+// Segments start and end on node borders, which need not sit on the grid: only
+// the grid points between the ends are marked.
+function occupy(g, pts) {
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const horiz = a.y === b.y;
+    const fixed = horiz ? (a.y - g.y0) / GRID : (a.x - g.x0) / GRID;
+    if (Math.abs(fixed - Math.round(fixed)) > 1e-6) continue; // off-grid line
+    const lo = horiz ? Math.min(a.x, b.x) : Math.min(a.y, b.y);
+    const hi = horiz ? Math.max(a.x, b.x) : Math.max(a.y, b.y);
+    const o = horiz ? g.x0 : g.y0;
+    for (let k = Math.ceil((lo - o) / GRID); k <= Math.floor((hi - o) / GRID); k++) {
+      const gx = horiz ? k : Math.round(fixed), gy = horiz ? Math.round(fixed) : k;
+      if (!inGrid(g, gx, gy)) continue;
+      if (horiz) g.occH[gIdx(g, gx, gy)]++; else g.occV[gIdx(g, gx, gy)]++;
+    }
+  }
+}
+
+// Ports of a node: the point on its border and the first free grid point outside
+// it, with the direction a route leaves (or enters) through that side.
+function portsOf(r) {
+  const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+  const right = Math.floor((r.x + r.width + CLEAR) / GRID) * GRID + GRID;
+  const left = Math.ceil((r.x - CLEAR) / GRID) * GRID - GRID;
+  const bottom = Math.floor((r.y + r.height + CLEAR) / GRID) * GRID + GRID;
+  const top = Math.ceil((r.y - CLEAR) / GRID) * GRID - GRID;
+  return {
+    right: { border: { x: r.x + r.width, y: cy }, grid: { x: right, y: cy }, dir: 0 },
+    bottom: { border: { x: cx, y: r.y + r.height }, grid: { x: cx, y: bottom }, dir: 1 },
+    left: { border: { x: r.x, y: cy }, grid: { x: left, y: cy }, dir: 2 },
+    top: { border: { x: cx, y: r.y }, grid: { x: cx, y: top }, dir: 3 },
+  };
+}
+
+// starts: [{ grid:{x,y}, dir, cost, border? }]; goals: same shape, where dir is
+// the direction of travel when arriving. Returns the polyline (border points
+// included) or null.
+function route(g, starts, goals) {
+  const goalAt = new Map();
+  let gxMin = Infinity, gxMax = -Infinity, gyMin = Infinity, gyMax = -Infinity;
+  for (const q of goals) {
+    const gx = toGx(g, q.grid.x), gy = toGy(g, q.grid.y);
+    if (!inGrid(g, gx, gy) || g.blocked[gIdx(g, gx, gy)]) continue;
+    const key = gIdx(g, gx, gy) * 4 + q.dir;
+    if (!goalAt.has(key) || goalAt.get(key).cost > q.cost) goalAt.set(key, q);
+    gxMin = Math.min(gxMin, gx); gxMax = Math.max(gxMax, gx); gyMin = Math.min(gyMin, gy); gyMax = Math.max(gyMax, gy);
+  }
+  if (!goalAt.size) return null;
+  const h = (gx, gy) => Math.max(0, gxMin - gx, gx - gxMax) + Math.max(0, gyMin - gy, gy - gyMax);
+
+  const N = g.W * g.H * 4;
+  const dist = new Float64Array(N).fill(Infinity);
+  const prev = new Int32Array(N).fill(-1);
+  const startOf = new Map();
+  const heap = new MinHeap();
+  let seq = 0;
+  for (const s of starts) {
+    const gx = toGx(g, s.grid.x), gy = toGy(g, s.grid.y);
+    if (!inGrid(g, gx, gy) || g.blocked[gIdx(g, gx, gy)]) continue;
+    const i = gIdx(g, gx, gy);
+    const st = i * 4 + s.dir;
+    // a port another edge already leaves through counts as a shared segment
+    const horiz = s.dir === 0 || s.dir === 2;
+    const c = s.cost + SHARE * (horiz ? g.occH[i] : g.occV[i]) + CROSS * (horiz ? g.occV[i] : g.occH[i]);
+    if (c < dist[st]) { dist[st] = c; startOf.set(st, s); heap.push([c + h(gx, gy), seq++, st]); }
+  }
+  const FINAL = -1;
+  let best = null;
+  while (heap.size) {
+    const [f, , st, fin] = heap.pop();
+    if (fin === FINAL) { best = st; break; }
+    const cell = st >> 2, d = st & 3;
+    const gx = cell % g.W, gy = (cell - gx) / g.W;
+    const gcost = dist[st];
+    if (f - h(gx, gy) > gcost + 1e-9) continue; // stale entry
+    const goal = goalAt.get(st);
+    if (goal) heap.push([gcost + goal.cost, seq++, st, FINAL]);
+    for (let nd = 0; nd < 4; nd++) {
+      if (nd === ((d + 2) & 3)) continue; // no U-turn
+      const nx = gx + DIRS[nd][0], ny = gy + DIRS[nd][1];
+      if (!inGrid(g, nx, ny)) continue;
+      const ni = gIdx(g, nx, ny);
+      if (g.blocked[ni]) continue;
+      const horiz = nd === 0 || nd === 2;
+      const c = 1 + (nd !== d ? BEND : 0) + SHARE * (horiz ? g.occH[ni] : g.occV[ni]) + CROSS * (horiz ? g.occV[ni] : g.occH[ni]);
+      const ns = ni * 4 + nd;
+      if (gcost + c < dist[ns]) { dist[ns] = gcost + c; prev[ns] = st; heap.push([gcost + c + h(nx, ny), seq++, ns]); }
+    }
+  }
+  if (best === null) return null;
+
+  const cells = [];
+  let st = best;
+  while (st !== -1) { cells.push(st); if (startOf.has(st)) break; st = prev[st]; }
+  cells.reverse();
+  const pts = cells.map((s) => { const cell = s >> 2; const gx = cell % g.W; return { x: g.x0 + gx * GRID, y: g.y0 + ((cell - gx) / g.W) * GRID }; });
+  const s0 = startOf.get(cells[0]);
+  const q = goalAt.get(best);
+  if (s0.border) pts.unshift(s0.border);
+  if (q.border) pts.push(q.border);
+  return simplify(pts);
+}
+
+function simplify(pts) {
   const out = [];
-  for (const ls of proc.laneSets || []) for (const lane of ls.lanes || []) out.push(lane);
+  for (const p of pts) {
+    if (out.length && out[out.length - 1].x === p.x && out[out.length - 1].y === p.y) continue;
+    out.push(p);
+    while (out.length >= 3) {
+      const [a, b, c] = out.slice(-3);
+      if ((a.x === b.x && b.x === c.x) || (a.y === b.y && b.y === c.y)) out.splice(out.length - 2, 1);
+      else break;
+    }
+  }
   return out;
-};
+}
 
-function orthoWaypoints(moddle, a, b) {
-  const P = (x, y) => moddle.create('dc:Point', { x, y });
+const itemSize = (el) => {
+  const t = shortType(el);
+  if (t === 'DataObjectReference') return { width: 36, height: 50 };
+  if (t === 'DataStoreReference') return { width: 50, height: 50 };
+  return sizeFor(t);
+};
+const isGatewayEl = (el) => /Gateway$/.test(shortType(el));
+const isBoundary = (el) => shortType(el) === 'BoundaryEvent';
+
+// Sides a sequence flow may use: tasks and events leave right / enter left
+// (top and bottom cost extra); gateways use right, top and bottom freely.
+function sourcePorts(el, r, edge) {
+  const p = portsOf(r);
+  if (isBoundary(el)) return [{ ...(p[edge] || p.bottom), cost: 0 }];
+  const side = isGatewayEl(el) ? 0 : 4;
+  return [{ ...p.right, cost: 0 }, { ...p.top, cost: side }, { ...p.bottom, cost: side }];
+}
+function targetPorts(el, r) {
+  const p = portsOf(r);
+  const side = isGatewayEl(el) ? 0 : 4;
+  // arriving direction: into the node
+  return [{ ...p.left, dir: 0, cost: 0 }, { ...p.top, dir: 1, cost: side }, { ...p.bottom, dir: 3, cost: side }];
+}
+
+// Straight orthogonal fallback when the router finds no path (should not happen:
+// rows and columns always leave channels between nodes).
+function fallbackRoute(a, b) {
   const ay = a.y + a.height / 2, by = b.y + b.height / 2;
   const ax = a.x + a.width, bx = b.x;
-  if (Math.abs(ay - by) < 1) return [P(ax, ay), P(bx, by)];
-  const midX = Math.round((ax + bx) / 2);
-  return [P(ax, ay), P(midX, ay), P(midX, by), P(bx, by)];
+  if (Math.abs(ay - by) < 1) return [{ x: ax, y: ay }, { x: bx, y: by }];
+  const mx = Math.round((ax + bx) / 2);
+  return [{ x: ax, y: ay }, { x: mx, y: ay }, { x: mx, y: by }, { x: bx, y: by }];
 }
 
-// Take bpmn-auto-layout's horizontal placement (x positions) and re-stack the
-// nodes into horizontal lane bands by their flowNodeRef, drawing lane shapes and
-// re-routing edges orthogonally.
-async function generateLanedLayout(semXml, layoutProcess) {
-  const lm = new BpmnModdle();
-  const { rootElement: laid } = await lm.fromXML(await layoutProcess(semXml));
-  const base = readPlaneCoords(laid.diagrams[0].plane);
-  if (!base.shapes.length) return await layoutProcess(semXml);
-
-  const fm = new BpmnModdle();
-  const { rootElement: defs } = await fm.fromXML(semXml);
-  const elemById = allElementsById(defs);
-  const proc = (defs.rootElements || []).find((r) => shortType(r) === 'Process');
+// Lay out one process inside its pool (or, with no pool, its lane stack).
+// Coordinates are relative to the pool's top-left corner.
+function layoutSwimlaneProcess(proc) {
   const lanes = lanesOf(proc);
+  const elems = proc.flowElements || [];
+  const nodes = elems.filter((el) => isFlowNode(el) && !isBoundary(el));
+  const boundaries = elems.filter((el) => isBoundary(el) && el.attachedToRef);
+  const flows = elems.filter((el) => shortType(el) === 'SequenceFlow' && el.sourceRef && el.targetRef);
+  const nodeIds = new Set(nodes.map((n) => n.id));
+  const hostOf = new Map(boundaries.map((bd) => [bd.id, bd.attachedToRef.id]));
+  // structural source: a boundary event's flows leave from its host's column
+  const from = (f) => hostOf.get(f.sourceRef.id) || f.sourceRef.id;
+  const graphFlows = flows.filter((f) => nodeIds.has(from(f)) && nodeIds.has(f.targetRef.id));
+  const outOf = new Map(nodes.map((n) => [n.id, []]));
+  // a host's own outgoing flows come before the ones leaving its boundary events
+  for (const f of graphFlows) if (!hostOf.has(f.sourceRef.id)) outOf.get(from(f)).push(f);
+  for (const f of graphFlows) if (hostOf.has(f.sourceRef.id)) outOf.get(from(f)).push(f);
+
+  // 1) loops: flows back to a node still on the DFS stack
+  const back = new Set();
+  const state = new Map();
+  const dfs = (id) => {
+    state.set(id, 1);
+    for (const f of outOf.get(id)) {
+      const t = f.targetRef.id;
+      if (state.get(t) === 1) back.add(f.id);
+      else if (!state.has(t)) dfs(t);
+    }
+    state.set(id, 2);
+  };
+  for (const n of nodes) if (shortType(n) === 'StartEvent' && !state.has(n.id)) dfs(n.id);
+  for (const n of nodes) if (!state.has(n.id)) dfs(n.id);
+  const fwd = graphFlows.filter((f) => !back.has(f.id));
+
+  // 2) columns: longest path over forward flows (Kahn, document order)
+  const indeg = new Map(nodes.map((n) => [n.id, 0]));
+  for (const f of fwd) indeg.set(f.targetRef.id, indeg.get(f.targetRef.id) + 1);
+  const col = new Map();
+  const topo = [];
+  const queue = nodes.filter((n) => indeg.get(n.id) === 0).map((n) => n.id);
+  for (const id of queue) col.set(id, 0);
+  while (queue.length) {
+    const id = queue.shift();
+    topo.push(id);
+    for (const f of outOf.get(id)) {
+      if (back.has(f.id)) continue;
+      const t = f.targetRef.id;
+      col.set(t, Math.max(col.get(t) || 0, col.get(id) + 1));
+      indeg.set(t, indeg.get(t) - 1);
+      if (indeg.get(t) === 0) queue.push(t);
+    }
+  }
+
+  // 3) tracks: the first outgoing flow keeps the node's track, the others open
+  //    new ones. A track is a left-to-right chain, so (column, track) is unique.
+  const track = new Map();
+  const edgeTrack = new Map();
+  let nextTrack = 0;
+  for (const id of topo) {
+    const ins = fwd.filter((f) => f.targetRef.id === id).map((f) => edgeTrack.get(f.id));
+    track.set(id, ins.length ? Math.min(...ins) : nextTrack++);
+    outOf.get(id).filter((f) => !back.has(f.id)).forEach((f, i) => edgeTrack.set(f.id, i === 0 ? track.get(id) : nextTrack++));
+  }
+
+  // 3b) data objects and stores: in the column and lane of the node that writes
+  //     (or else reads) them, on a row of their own, so they stay inside the pool.
   const laneOfNode = new Map();
-  for (const lane of lanes) for (const ref of lane.flowNodeRef || []) laneOfNode.set(ref.id, lane.id);
-
-  const plane = fm.create('bpmndi:BPMNPlane', { id: 'BPMNPlane_' + proc.id, bpmnElement: proc, planeElement: [] });
-  defs.diagrams = [fm.create('bpmndi:BPMNDiagram', { id: 'BPMNDiagram_' + proc.id, plane })];
-
-  const minX = Math.min(...base.shapes.map((s) => s.x));
-  const maxRight = Math.max(...base.shapes.map((s) => s.x + s.width));
-  const laneW = maxRight - minX + LANE_PAD * 2;
-  const dx = LANE_LABEL_W + LANE_PAD - minX;
-
-  const bandTop = new Map();
-  lanes.forEach((lane, i) => {
-    const y = i * LANE_H;
-    bandTop.set(lane.id, y);
-    addShapeAbs(fm, plane, elemById.get(lane.id), { x: LANE_LABEL_W, y, width: laneW, height: LANE_H }, false);
-    plane.planeElement[plane.planeElement.length - 1].isHorizontal = true;
-  });
-
-  for (const s of base.shapes) {
-    const el = elemById.get(s.id);
-    if (!el) continue;
-    const top = bandTop.has(laneOfNode.get(s.id)) ? bandTop.get(laneOfNode.get(s.id)) : 0;
-    addShapeAbs(fm, plane, el, { x: s.x + dx, y: top + (LANE_H - s.height) / 2, width: s.width, height: s.height }, s.isExpanded);
+  for (const lane of lanes) for (const ref of lane.flowNodeRef || []) if (!laneOfNode.has(ref.id)) laneOfNode.set(ref.id, lane);
+  const dataRefs = elems.filter((el) => /^Data(Object|Store)Reference$/.test(shortType(el)));
+  const dataAssocs = [];
+  for (const n of [...nodes, ...boundaries]) {
+    for (const a of n.dataOutputAssociations || []) if (a.targetRef) dataAssocs.push({ el: a, from: n, to: a.targetRef });
+    for (const a of n.dataInputAssociations || []) for (const src of a.sourceRef || []) { dataAssocs.push({ el: a, from: src, to: n }); break; }
+  }
+  for (const d of dataRefs) {
+    const link = dataAssocs.find((x) => x.to.id === d.id) || dataAssocs.find((x) => x.from.id === d.id);
+    const anchor = link ? (link.to.id === d.id ? link.from : link.to) : null;
+    const host = anchor && (hostOf.get(anchor.id) || anchor.id);
+    col.set(d.id, host && col.has(host) ? col.get(host) : 0);
+    track.set(d.id, nextTrack++);
+    if (host && laneOfNode.has(host)) laneOfNode.set(d.id, laneOfNode.get(host));
   }
 
-  const boundsIn = (id) => { const sh = plane.planeElement.find((pe) => pe.bpmnElement && pe.bpmnElement.id === id && pe.bounds); return sh ? sh.bounds : null; };
-  for (const fe of proc.flowElements || []) {
-    if (shortType(fe) !== 'SequenceFlow') continue;
-    const a = boundsIn(fe.sourceRef && fe.sourceRef.id);
-    const b = boundsIn(fe.targetRef && fe.targetRef.id);
-    if (a && b) plane.planeElement.push(fm.create('bpmndi:BPMNEdge', { id: fe.id + '_di', bpmnElement: fe, waypoint: orthoWaypoints(fm, a, b) }));
+  // 4) bands: one per lane (in lane order) plus one for nodes in no lane; inside a
+  //    band, tracks whose column spans do not overlap share a row.
+  const bands = lanes.map((lane) => ({ lane, nodes: [] }));
+  const orphan = { lane: null, nodes: [] };
+  for (const n of [...nodes, ...dataRefs]) {
+    const lane = laneOfNode.get(n.id);
+    (lane ? bands[lanes.indexOf(lane)] : orphan).nodes.push(n);
+  }
+  if (orphan.nodes.length || !bands.length) bands.push(orphan);
+  const rowOf = new Map();
+  for (const band of bands) {
+    const spans = new Map();
+    for (const n of band.nodes) {
+      const t = track.get(n.id), c = col.get(n.id);
+      const s = spans.get(t) || { min: c, max: c };
+      spans.set(t, { min: Math.min(s.min, c), max: Math.max(s.max, c) });
+    }
+    const rows = [];
+    for (const t of [...spans.keys()].sort((a, b) => a - b)) {
+      const s = spans.get(t);
+      let r = rows.findIndex((used) => used.every((u) => s.max < u.min || s.min > u.max));
+      if (r === -1) { r = rows.length; rows.push([]); }
+      rows[r].push(s);
+      for (const n of band.nodes) if (track.get(n.id) === t) rowOf.set(n.id, r);
+    }
+    band.rows = Math.max(rows.length, 1);
+    band.height = band.rows * ROW_H + BAND_PAD * 2;
   }
 
-  const { xml } = await fm.toXML(defs, { format: true });
-  return xml;
+  // 5) geometry
+  const hasLanes = lanes.length > 0;
+  const contentLeft = POOL_LABEL_W + (hasLanes ? LANE_LABEL_W : 0) + PAD;
+  const nCols = Math.max(0, ...col.values()) + 1;
+  const width = Math.max(MIN_POOL_W, contentLeft + nCols * COL_W);
+  const shapes = [];
+  const boxes = new Map();
+  let top = 0;
+  for (const band of bands) {
+    if (band.lane) shapes.push({ el: band.lane, x: POOL_LABEL_W, y: top, width: width - POOL_LABEL_W, height: band.height, isHorizontal: true });
+    for (const n of band.nodes) {
+      const { width: w, height: hh } = itemSize(n);
+      const cx = contentLeft + col.get(n.id) * COL_W + 50;
+      const cy = top + BAND_PAD + rowOf.get(n.id) * ROW_H + ROW_H / 2;
+      const b = { x: cx - w / 2, y: cy - hh / 2, width: w, height: hh };
+      boxes.set(n.id, b);
+      shapes.push({ el: n, ...b });
+    }
+    top += band.height;
+  }
+  const height = top;
+  // boundary events sit on their host's border, without overlapping each other:
+  // two on the bottom edge, two on the top edge, then the right and left edges
+  const perHost = new Map();
+  const edgeOf = new Map();
+  for (const bd of boundaries) {
+    const host = boxes.get(bd.attachedToRef.id);
+    if (!host) continue;
+    const k = perHost.get(bd.attachedToRef.id) || 0;
+    perHost.set(bd.attachedToRef.id, k + 1);
+    const hx = host.x + host.width / 2, hy = host.y + host.height / 2;
+    const dx = Math.min(20, Math.max(0, host.width / 2 - 18)); // keeps centres on the grid
+    const slots = [
+      ['bottom', hx - dx, host.y + host.height], ['bottom', hx + dx, host.y + host.height],
+      ['top', hx - dx, host.y], ['top', hx + dx, host.y],
+      ['right', host.x + host.width, hy], ['left', host.x, hy],
+    ];
+    const [edge, cx, cy] = slots[k % slots.length];
+    edgeOf.set(bd.id, edge);
+    const b = { x: cx - 18, y: cy - 18, width: 36, height: 36 };
+    boxes.set(bd.id, b);
+    shapes.push({ el: bd, ...b });
+  }
+
+  // 6) sequence flows: forward flows first, loops last, each in document order
+  const g = makeGrid(contentLeft - PAD + GRID, GRID, width - GRID, height - GRID);
+  for (const n of [...nodes, ...dataRefs]) blockRect(g, boxes.get(n.id));
+  const edges = [];
+  const ordered = [...flows.filter((f) => !back.has(f.id)), ...flows.filter((f) => back.has(f.id))];
+  for (const f of ordered) {
+    const a = boxes.get(f.sourceRef.id), b = boxes.get(f.targetRef.id);
+    if (!a || !b) continue;
+    const pts = route(g, sourcePorts(f.sourceRef, a, edgeOf.get(f.sourceRef.id)), targetPorts(f.targetRef, b)) || fallbackRoute(a, b);
+    occupy(g, pts);
+    edges.push({ el: f, points: pts });
+  }
+  // data associations, from any side to any side
+  for (const x of dataAssocs) {
+    const a = boxes.get(x.from.id), b = boxes.get(x.to.id);
+    if (!a || !b || edges.some((e) => e.el === x.el)) continue;
+    const pa = portsOf(a), pb = portsOf(b);
+    const starts = Object.values(pa).map((p) => ({ ...p, cost: 0 }));
+    const goals = Object.values(pb).map((p) => ({ ...p, dir: (p.dir + 2) & 3, cost: 0 }));
+    const pts = route(g, starts, goals) || fallbackRoute(a, b);
+    occupy(g, pts);
+    edges.push({ el: x.el, points: pts });
+  }
+  return { width, height, shapes, edges, boxes };
 }
 
-// Full regeneration from scratch: discard all DI and let bpmn-auto-layout
-// rebuild it. Unlike the old tool, we keep the per-sub-process drill-down planes
-// the library emits (no collapse) - `validate` is plane-aware instead.
+// Message flows: routed over the whole collaboration, around every node. An end
+// on a pool lands on the pool border that faces the other end.
+function routeMessageFlows(collab, abs, planeW, planeH, flowEdges, atomBoxes) {
+  const g = makeGrid(0, 0, planeW, planeH);
+  for (const r of atomBoxes) blockRect(g, r);
+  for (const e of flowEdges) occupy(g, e.points);
+  const out = [];
+  const isPool = (el) => shortType(el) === 'Participant';
+  const ends = (el, r, other, asSource) => {
+    const below = r.y + r.height / 2 < other.y + other.height / 2; // this end is above the other
+    if (isPool(el)) {
+      const y = below ? r.y + r.height : r.y;
+      const pts = [];
+      for (let x = Math.ceil((r.x + GRID) / GRID) * GRID; x <= r.x + r.width - GRID; x += GRID) {
+        pts.push({ grid: { x, y }, dir: asSource ? (below ? 1 : 3) : (below ? 3 : 1), cost: 0 });
+      }
+      return pts;
+    }
+    const p = portsOf(r);
+    const side = below ? p.bottom : p.top;
+    const list = [{ ...side, cost: 0 }];
+    if (r.width >= 80) for (const dx of [-20, 20]) {
+      list.push({ border: { x: side.border.x + dx, y: side.border.y }, grid: { x: side.grid.x + dx, y: side.grid.y }, cost: 1 });
+    }
+    return list.map((q) => ({ ...q, dir: asSource ? (below ? 1 : 3) : (below ? 3 : 1) }));
+  };
+  for (const mf of collab.messageFlows || []) {
+    const s = mf.sourceRef && abs.get(mf.sourceRef.id);
+    const t = mf.targetRef && abs.get(mf.targetRef.id);
+    if (!s || !t) continue;
+    const pts = route(g, ends(mf.sourceRef, s, t, true), ends(mf.targetRef, t, s, false));
+    if (!pts) continue;
+    occupy(g, pts);
+    out.push({ el: mf, points: pts });
+  }
+  return out;
+}
+
+async function harvestDrillDowns(moddle, defs, elemById, semXml, proc, layoutProcess) {
+  const hasSub = (proc.flowElements || []).some((el) => isSubProcess(el));
+  if (!hasSub) return;
+  const lm = new BpmnModdle();
+  const { rootElement: laid } = await lm.fromXML(await layoutProcess(await singleProcessXml(semXml, proc.id)));
+  for (const d of laid.diagrams || []) {
+    if (!d.plane || !d.plane.bpmnElement || d.plane.bpmnElement.id === proc.id) continue;
+    const sub = elemById.get(d.plane.bpmnElement.id);
+    if (!sub) continue;
+    const subPlane = moddle.create('bpmndi:BPMNPlane', { id: 'BPMNPlane_' + sub.id, bpmnElement: sub, planeElement: [] });
+    addPlaneCoords(moddle, subPlane, elemById, readPlaneCoords(d.plane), 0, 0);
+    defs.diagrams.push(moddle.create('bpmndi:BPMNDiagram', { id: 'BPMNDiagram_' + sub.id, plane: subPlane }));
+  }
+}
+
+function emit(moddle, plane, laid, dx, dy, widthOverride) {
+  for (const s of laid.shapes) {
+    const w = s.isHorizontal && widthOverride ? widthOverride - s.x : s.width;
+    const shape = moddle.create('bpmndi:BPMNShape', {
+      id: s.el.id + '_di', bpmnElement: s.el,
+      bounds: moddle.create('dc:Bounds', { x: s.x + dx, y: s.y + dy, width: w, height: s.height }),
+    });
+    if (s.isHorizontal) shape.isHorizontal = true;
+    plane.planeElement.push(shape);
+  }
+}
+function emitEdges(moddle, plane, edges) {
+  for (const e of edges) {
+    plane.planeElement.push(moddle.create('bpmndi:BPMNEdge', {
+      id: e.el.id + '_di', bpmnElement: e.el,
+      waypoint: e.points.map((p) => moddle.create('dc:Point', { x: p.x, y: p.y })),
+    }));
+  }
+}
+const shiftPts = (pts, dx, dy) => pts.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+
+async function generateSwimlaneLayout(semXml, layoutProcess) {
+  const moddle = new BpmnModdle();
+  const { rootElement: defs } = await moddle.fromXML(semXml);
+  const elemById = allElementsById(defs);
+  const collab = (defs.rootElements || []).find((r) => shortType(r) === 'Collaboration');
+  const procs = (defs.rootElements || []).filter((r) => shortType(r) === 'Process');
+
+  if (!collab) {
+    // a process with lanes: the lane stack, no pool shape
+    const proc = procs.find((p) => lanesOf(p).length) || procs[0];
+    const plane = moddle.create('bpmndi:BPMNPlane', { id: 'BPMNPlane_' + proc.id, bpmnElement: proc, planeElement: [] });
+    defs.diagrams = [moddle.create('bpmndi:BPMNDiagram', { id: 'BPMNDiagram_' + proc.id, plane })];
+    const laid = layoutSwimlaneProcess(proc);
+    emit(moddle, plane, laid, 0, 0);
+    emitEdges(moddle, plane, laid.edges);
+    await harvestDrillDowns(moddle, defs, elemById, semXml, proc, layoutProcess);
+    return (await moddle.toXML(defs, { format: true })).xml;
+  }
+
+  const plane = moddle.create('bpmndi:BPMNPlane', { id: 'BPMNPlane_' + collab.id, bpmnElement: collab, planeElement: [] });
+  defs.diagrams = [moddle.create('bpmndi:BPMNDiagram', { id: 'BPMNDiagram_' + collab.id, plane })];
+  const participants = collab.participants || [];
+  const blackBoxes = participants.filter((p) => !p.processRef);
+  const whiteBoxes = participants.filter((p) => p.processRef);
+  const laidOf = new Map(whiteBoxes.map((p) => [p.id, layoutSwimlaneProcess(p.processRef)]));
+  const poolW = Math.max(MIN_POOL_W, ...[...laidOf.values()].map((l) => l.width));
+
+  const abs = new Map(); // element id -> absolute bounds
+  const flowEdges = [];
+  const atomBoxes = [];
+  let y = 0;
+  for (const p of blackBoxes) {
+    const b = { x: 0, y, width: poolW, height: BLACKBOX_H };
+    emit(moddle, plane, { shapes: [{ el: p, ...b, isHorizontal: true }] }, 0, 0);
+    abs.set(p.id, b);
+    y += BLACKBOX_H + POOL_GAP;
+  }
+  for (const p of whiteBoxes) {
+    const laid = laidOf.get(p.id);
+    const b = { x: 0, y, width: poolW, height: laid.height };
+    emit(moddle, plane, { shapes: [{ el: p, ...b, isHorizontal: true }] }, 0, 0);
+    abs.set(p.id, b);
+    emit(moddle, plane, laid, 0, y, poolW);
+    for (const s of laid.shapes) {
+      if (s.isHorizontal) continue;
+      const sb = { x: s.x, y: s.y + y, width: s.width, height: s.height };
+      abs.set(s.el.id, sb);
+      if (!isBoundary(s.el)) atomBoxes.push(sb);
+    }
+    for (const e of laid.edges) flowEdges.push({ el: e.el, points: shiftPts(e.points, 0, y) });
+    y += laid.height + POOL_GAP;
+  }
+  emitEdges(moddle, plane, flowEdges);
+  const planeH = Math.max(GRID, y - POOL_GAP);
+  emitEdges(moddle, plane, routeMessageFlows(collab, abs, poolW, planeH, flowEdges, atomBoxes));
+  for (const p of whiteBoxes) await harvestDrillDowns(moddle, defs, elemById, semXml, p.processRef, layoutProcess);
+  return (await moddle.toXML(defs, { format: true })).xml;
+}
+
+// Full regeneration from scratch: discard all DI and rebuild it. Collaborations
+// and processes with lanes use the swimlane layout; a plain process uses
+// bpmn-auto-layout. Sub-process drill-down planes are kept (no collapse) -
+// `validate` is plane-aware instead.
 async function generateLayout(xml) {
   const { layoutProcess } = await import('bpmn-auto-layout');
   const moddle = new BpmnModdle();
@@ -690,9 +1086,18 @@ async function generateLayout(xml) {
   defs.diagrams = [];
   normalizeFlowRefs(defs);
   const { xml: normalized } = await moddle.toXML(defs);
-  if (collab) return await generateCollaborationLayout(normalized, layoutProcess);
-  if (lanedProc) return await generateLanedLayout(normalized, layoutProcess);
+  if (collab || lanedProc) return await generateSwimlaneLayout(normalized, layoutProcess);
   return await layoutProcess(normalized);
+}
+
+// Simple orthogonal edge between two boxes (resync and artifacts).
+function orthoWaypoints(moddle, a, b) {
+  const P = (x, y) => moddle.create('dc:Point', { x, y });
+  const ay = a.y + a.height / 2, by = b.y + b.height / 2;
+  const ax = a.x + a.width, bx = b.x;
+  if (Math.abs(ay - by) < 1) return [P(ax, ay), P(bx, by)];
+  const midX = Math.round((ax + bx) / 2);
+  return [P(ax, ay), P(midX, ay), P(midX, by), P(bx, by)];
 }
 
 // Remove DI that no longer matches the semantics: a deleted element leaves a
@@ -754,8 +1159,10 @@ function makeShape(moddle, plane, el, x, y, width, height) {
 }
 
 // Slide a candidate box down until it clears every existing shape on the plane.
+// Pools and lanes are containers, not obstacles: a node belongs inside them.
 function nudge(plane, box) {
-  const others = (plane.planeElement || []).filter((pe) => pe.bounds).map((pe) => pe.bounds);
+  const isContainer = (pe) => pe.bpmnElement && /^(Participant|Lane)$/.test(shortType(pe.bpmnElement));
+  const others = (plane.planeElement || []).filter((pe) => pe.bounds && !isContainer(pe)).map((pe) => pe.bounds);
   let tries = 0;
   while (tries++ < 500 && others.some((o) => overlaps(box, o))) box.y += box.height + 30;
   return box;
@@ -860,6 +1267,11 @@ function addDI(defs, moddle) {
   }
 }
 
+const contains = (outer, inner, tol = 1) =>
+  inner.x >= outer.x - tol && inner.y >= outer.y - tol &&
+  inner.x + inner.width <= outer.x + outer.width + tol &&
+  inner.y + inner.height <= outer.y + outer.height + tol;
+
 /**
  * Validate structure: parse cleanly, every flow element has a shape/edge, and no
  * atom shapes overlap. Multi-plane aware: overlap is checked per plane (a
@@ -920,8 +1332,44 @@ export async function validateModel(xml) {
   };
   for (const root of defs.rootElements || []) if (shortType(root) === 'Process') walk(root);
 
-  const ok = !(warnings.length || missing.length || overlapsFound.length);
-  return { ok, warnings: warnings.map((w) => w.message), missing, overlaps: overlapsFound };
+  // Collaboration and lanes (BPMN DI): every participant (black-box pools too),
+  // every message flow and every top-level lane must be drawn. Nested lanes
+  // (childLaneSet) are not required.
+  const collab = (defs.rootElements || []).find((r) => shortType(r) === 'Collaboration');
+  for (const p of (collab && collab.participants) || []) if (!diIds.has(p.id)) missing.push(label(p));
+  for (const mf of (collab && collab.messageFlows) || []) if (!diIds.has(mf.id)) missing.push(label(mf));
+  const procs = (defs.rootElements || []).filter((r) => shortType(r) === 'Process');
+  for (const proc of procs) for (const lane of lanesOf(proc)) if (!diIds.has(lane.id)) missing.push(label(lane));
+
+  // Containment: a node lies inside the lane that lists it, and a lane inside the
+  // pool of its process (both drawn on the same plane).
+  const outside = [];
+  for (const d of defs.diagrams || []) {
+    const bounds = new Map();
+    for (const pe of (d.plane && d.plane.planeElement) || []) {
+      if (localName(pe) === 'BPMNShape' && pe.bounds && pe.bpmnElement) bounds.set(pe.bpmnElement.id, pe.bounds);
+    }
+    for (const proc of procs) {
+      const pool = ((collab && collab.participants) || []).find((p) => p.processRef && p.processRef.id === proc.id);
+      const pb = pool && bounds.get(pool.id);
+      for (const lane of lanesOf(proc)) {
+        const lb = bounds.get(lane.id);
+        if (!lb) continue;
+        if (pb && !contains(pb, lb)) outside.push(`${label(lane)} is outside pool ${label(pool)}`);
+        for (const ref of lane.flowNodeRef || []) {
+          const nb = bounds.get(ref.id);
+          // a boundary event straddles its host's border: its centre must be in the lane
+          const inLane = nb && (shortType(ref) === 'BoundaryEvent'
+            ? contains(lb, { x: nb.x + nb.width / 2, y: nb.y + nb.height / 2, width: 0, height: 0 })
+            : contains(lb, nb));
+          if (nb && !inLane) outside.push(`${label(ref)} is outside lane ${label(lane)}`);
+        }
+      }
+    }
+  }
+
+  const ok = !(warnings.length || missing.length || overlapsFound.length || outside.length);
+  return { ok, warnings: warnings.map((w) => w.message), missing, overlaps: overlapsFound, outside };
 }
 
 // --- Data objects, text annotations, associations (auto-layout draws none) ---
@@ -957,6 +1405,13 @@ async function placeExtras(xml) {
   const { defs, moddle } = await parseBpmn(xml);
   const has = diIndex(defs);
   const planeOf = planesByContainer(defs);
+  // in a collaboration a process is drawn on the collaboration plane, inside its pool
+  for (const root of defs.rootElements || []) {
+    if (shortType(root) !== 'Collaboration' || !planeOf.has(root.id)) continue;
+    for (const p of root.participants || []) {
+      if (p.processRef && !planeOf.has(p.processRef.id)) planeOf.set(p.processRef.id, planeOf.get(root.id));
+    }
+  }
   let changed = false;
   for (const c of containersOf(defs)) {
     const plane = planeOf.get(c.id);
