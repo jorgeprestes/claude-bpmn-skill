@@ -483,8 +483,8 @@ const MIN_POOL_W = 600;
 const GRID = 10;           // routing grid; all node centres and borders of lanes/pools sit on it
 const CLEAR = 5;           // extra clearance around a node for routing
 const BEND = 8;            // cost of a bend, in grid steps
-const SHARE = 30;          // cost of running along another edge
-const CROSS = 3;           // cost of crossing another edge
+const SHARE = 100;         // cost of running along another edge, per step (above CROSS)
+const CROSS = 60;          // cost of crossing another edge (a 600px detour)
 
 const lanesOf = (proc) => {
   const out = [];
@@ -605,10 +605,18 @@ function blockRect(g, r) {
   }
 }
 
+// Block only the grid points strictly inside r (boundary events: they sit on
+// their host's border, so their clearance would close the host's own ports).
+function blockInside(g, r) {
+  for (let gy = Math.max(0, Math.floor((r.y - g.y0) / GRID) + 1); gy <= Math.min(g.H - 1, Math.ceil((r.y + r.height - g.y0) / GRID) - 1); gy++) {
+    for (let gx = Math.max(0, Math.floor((r.x - g.x0) / GRID) + 1); gx <= Math.min(g.W - 1, Math.ceil((r.x + r.width - g.x0) / GRID) - 1); gx++) g.blocked[gIdx(g, gx, gy)] = 1;
+  }
+}
+
 // Mark the grid cells a polyline runs over, so later edges avoid sharing them.
 // Segments start and end on node borders, which need not sit on the grid: only
 // the grid points between the ends are marked.
-function occupy(g, pts) {
+function occupy(g, pts, d = 1) {
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1], b = pts[i];
     const horiz = a.y === b.y;
@@ -620,9 +628,51 @@ function occupy(g, pts) {
     for (let k = Math.ceil((lo - o) / GRID); k <= Math.floor((hi - o) / GRID); k++) {
       const gx = horiz ? k : Math.round(fixed), gy = horiz ? Math.round(fixed) : k;
       if (!inGrid(g, gx, gy)) continue;
-      if (horiz) g.occH[gIdx(g, gx, gy)]++; else g.occV[gIdx(g, gx, gy)]++;
+      if (horiz) g.occH[gIdx(g, gx, gy)] += d; else g.occV[gIdx(g, gx, gy)] += d;
     }
   }
+}
+
+// Number of points where a horizontal segment of one polyline crosses a vertical
+// segment of another, strictly inside both (touching at an end does not count).
+function crossingCount(polys) {
+  const H = [], V = [];
+  polys.forEach((pts, k) => {
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      if (a.y === b.y && a.x !== b.x) H.push({ k, y: a.y, lo: Math.min(a.x, b.x), hi: Math.max(a.x, b.x) });
+      else if (a.x === b.x && a.y !== b.y) V.push({ k, x: a.x, lo: Math.min(a.y, b.y), hi: Math.max(a.y, b.y) });
+    }
+  });
+  let n = 0;
+  for (const h of H) for (const v of V) {
+    if (h.k !== v.k && v.x > h.lo && v.x < h.hi && h.y > v.lo && h.y < v.hi) n++;
+  }
+  return n;
+}
+// Length of segments that two polylines run along together (segments are
+// grouped by the line they lie on, so only segments on the same line compare).
+function sharedLength(polys) {
+  const lines = new Map();
+  polys.forEach((pts, k) => {
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      let key, lo, hi;
+      if (a.y === b.y && a.x !== b.x) { key = 'h' + a.y; lo = Math.min(a.x, b.x); hi = Math.max(a.x, b.x); }
+      else if (a.x === b.x && a.y !== b.y) { key = 'v' + a.x; lo = Math.min(a.y, b.y); hi = Math.max(a.y, b.y); }
+      else continue;
+      if (!lines.has(key)) lines.set(key, []);
+      lines.get(key).push({ k, lo, hi });
+    }
+  });
+  let n = 0;
+  for (const segs of lines.values()) {
+    for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
+      const s = segs[i], t = segs[j];
+      if (s.k !== t.k) n += Math.max(0, Math.min(s.hi, t.hi) - Math.max(s.lo, t.lo));
+    }
+  }
+  return n;
 }
 
 // Ports of a node: the point on its border and the first free grid point outside
@@ -760,7 +810,7 @@ function fallbackRoute(a, b) {
 
 // Lay out one process inside its pool (or, with no pool, its lane stack).
 // Coordinates are relative to the pool's top-left corner.
-function layoutSwimlaneProcess(proc) {
+function layoutSwimlaneProcess(proc, opts = {}) {
   const lanes = lanesOf(proc);
   const elems = proc.flowElements || [];
   const nodes = elems.filter((el) => isFlowNode(el) && !isBoundary(el));
@@ -816,10 +866,33 @@ function layoutSwimlaneProcess(proc) {
   const track = new Map();
   const edgeTrack = new Map();
   let nextTrack = 0;
+  // at a gateway split, a branch whose nodes exchange messages with a pool above
+  // goes first (upper row), one that talks to a pool below goes last, so the
+  // message flow does not cross the other branches. A boundary event's host
+  // keeps its own flow first: the exception path never takes the task's row.
+  const mfSide = opts.mfSide || new Map();
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const fwdIn = new Map(nodes.map((n) => [n.id, 0]));
+  for (const f of fwd) fwdIn.set(f.targetRef.id, fwdIn.get(f.targetRef.id) + 1);
+  const branchSide = (f) => {
+    let s = 0;
+    const seen = new Set();
+    for (let id = f.targetRef.id; id && fwdIn.get(id) === 1 && !seen.has(id);) {
+      seen.add(id);
+      s += mfSide.get(id) || 0;
+      const next = (outOf.get(id) || []).find((o) => !back.has(o.id));
+      id = next && next.targetRef.id;
+    }
+    return Math.sign(s);
+  };
   for (const id of topo) {
     const ins = fwd.filter((f) => f.targetRef.id === id).map((f) => edgeTrack.get(f.id));
     track.set(id, ins.length ? Math.min(...ins) : nextTrack++);
-    outOf.get(id).filter((f) => !back.has(f.id)).forEach((f, i) => edgeTrack.set(f.id, i === 0 ? track.get(id) : nextTrack++));
+    const outs = outOf.get(id).filter((f) => !back.has(f.id));
+    const split = outs.length > 1 && isGatewayEl(nodeById.get(id));
+    const sides = new Map(outs.map((f) => [f.id, split ? branchSide(f) : 0]));
+    outs.sort((p, q) => sides.get(q.id) - sides.get(p.id)); // stable: document order otherwise
+    outs.forEach((f, i) => edgeTrack.set(f.id, i === 0 ? track.get(id) : nextTrack++));
   }
 
   // 3b) data objects and stores: in the column and lane of the node that writes
@@ -914,38 +987,77 @@ function layoutSwimlaneProcess(proc) {
     shapes.push({ el: bd, ...b });
   }
 
-  // 6) sequence flows: forward flows first, loops last, each in document order
-  const g = makeGrid(contentLeft - PAD + GRID, GRID, width - GRID, height - GRID);
-  for (const n of [...nodes, ...dataRefs]) blockRect(g, boxes.get(n.id));
-  const edges = [];
-  const ordered = [...flows.filter((f) => !back.has(f.id)), ...flows.filter((f) => back.has(f.id))];
-  for (const f of ordered) {
-    const a = boxes.get(f.sourceRef.id), b = boxes.get(f.targetRef.id);
-    if (!a || !b) continue;
-    const pts = route(g, sourcePorts(f.sourceRef, a, edgeOf.get(f.sourceRef.id)), targetPorts(f.targetRef, b)) || fallbackRoute(a, b);
-    occupy(g, pts);
-    edges.push({ el: f, points: pts });
-  }
-  // data associations, from any side to any side
-  for (const x of dataAssocs) {
-    const a = boxes.get(x.from.id), b = boxes.get(x.to.id);
-    if (!a || !b || edges.some((e) => e.el === x.el)) continue;
-    const pa = portsOf(a), pb = portsOf(b);
-    const starts = Object.values(pa).map((p) => ({ ...p, cost: 0 }));
-    const goals = Object.values(pb).map((p) => ({ ...p, dir: (p.dir + 2) & 3, cost: 0 }));
-    const pts = route(g, starts, goals) || fallbackRoute(a, b);
-    occupy(g, pts);
-    edges.push({ el: x.el, points: pts });
-  }
-  return { width, height, shapes, edges, boxes };
+  // 6) sequence flows: forward flows first, loops last, each in document order.
+  //    `reserved` are polylines already drawn over this pool (message flows), in
+  //    pool coordinates: routes pay to cross them.
+  const routeEdges = (reserved = []) => {
+    const g = makeGrid(contentLeft - PAD + GRID, GRID, width - GRID, height - GRID);
+    for (const n of [...nodes, ...dataRefs]) blockRect(g, boxes.get(n.id));
+    for (const bd of boundaries) if (boxes.has(bd.id)) blockInside(g, boxes.get(bd.id));
+    for (const pts of reserved) occupy(g, pts);
+    const jobs = [];
+    const ordered = [...flows.filter((f) => !back.has(f.id)), ...flows.filter((f) => back.has(f.id))];
+    for (const f of ordered) {
+      const a = boxes.get(f.sourceRef.id), b = boxes.get(f.targetRef.id);
+      if (!a || !b) continue;
+      jobs.push({ el: f, ends: [f.sourceRef.id, f.targetRef.id], run: () => route(g, sourcePorts(f.sourceRef, a, edgeOf.get(f.sourceRef.id)), targetPorts(f.targetRef, b)) || fallbackRoute(a, b) });
+    }
+    // data associations, from any side to any side
+    for (const x of dataAssocs) {
+      const a = boxes.get(x.from.id), b = boxes.get(x.to.id);
+      if (!a || !b || jobs.some((j) => j.el === x.el)) continue;
+      const pa = portsOf(a), pb = portsOf(b);
+      const starts = Object.values(pa).map((p) => ({ ...p, cost: 0 }));
+      const goals = Object.values(pb).map((p) => ({ ...p, dir: (p.dir + 2) & 3, cost: 0 }));
+      jobs.push({ el: x.el, ends: [x.from.id, x.to.id], run: () => route(g, starts, goals) || fallbackRoute(a, b) });
+    }
+    for (const j of jobs) { j.points = j.run(); occupy(g, j.points); }
+
+    // repair: an edge that crosses another (or runs along it) is rerouted together
+    // with an edge that shares one of its nodes, in the opposite order: the one
+    // routed later goes first and takes the port it needs. The new pair is kept
+    // only if crossings go down without more shared length, or shared length goes
+    // down without more crossings; otherwise the old routes come back as they were.
+    // Deterministic: fixed order, at most three passes.
+    const score = () => {
+      const polys = [...reserved, ...jobs.map((j) => j.points)];
+      return { cross: crossingCount(polys), shared: sharedLength(polys) };
+    };
+    let cur = score();
+    for (let pass = 0; pass < 3 && (cur.cross > 0 || cur.shared > 0); pass++) {
+      let improved = false;
+      for (let i = 0; i < jobs.length; i++) {
+        const e = jobs[i];
+        const others = [...reserved, ...jobs.filter((j) => j !== e).map((j) => j.points)];
+        if (crossingCount([e.points, ...others]) - crossingCount(others) === 0 && sharedLength([e.points, ...others]) - sharedLength(others) === 0) continue;
+        for (let k = 0; k < jobs.length; k++) {
+          const x = jobs[k];
+          if (x === e || !x.ends.some((id) => e.ends.includes(id))) continue;
+          const [first, second] = k > i ? [x, e] : [e, x];
+          const old = [e.points, x.points];
+          occupy(g, e.points, -1); occupy(g, x.points, -1);
+          first.points = first.run(); occupy(g, first.points);
+          second.points = second.run(); occupy(g, second.points);
+          const next = score();
+          if ((next.cross < cur.cross && next.shared <= cur.shared) || (next.cross <= cur.cross && next.shared < cur.shared)) { cur = next; improved = true; break; }
+          occupy(g, e.points, -1); occupy(g, x.points, -1);
+          [e.points, x.points] = old;
+          occupy(g, e.points); occupy(g, x.points);
+        }
+      }
+      if (!improved) break;
+    }
+    return jobs.map((j) => ({ el: j.el, points: j.points }));
+  };
+  return { width, height, shapes, boxes, routeEdges };
 }
 
-// Message flows: routed over the whole collaboration, around every node. An end
-// on a pool lands on the pool border that faces the other end.
-function routeMessageFlows(collab, abs, planeW, planeH, flowEdges, atomBoxes) {
+// Message flows: routed over the whole collaboration, around every node, before
+// the sequence flows (which then pay to cross them). An end on a pool lands on
+// the pool border that faces the other end.
+function routeMessageFlows(collab, abs, planeW, planeH, atomBoxes) {
   const g = makeGrid(0, 0, planeW, planeH);
   for (const r of atomBoxes) blockRect(g, r);
-  for (const e of flowEdges) occupy(g, e.points);
   const out = [];
   const isPool = (el) => shortType(el) === 'Participant';
   const ends = (el, r, other, asSource) => {
@@ -1028,7 +1140,7 @@ async function generateSwimlaneLayout(semXml, layoutProcess) {
     defs.diagrams = [moddle.create('bpmndi:BPMNDiagram', { id: 'BPMNDiagram_' + proc.id, plane })];
     const laid = layoutSwimlaneProcess(proc);
     emit(moddle, plane, laid, 0, 0);
-    emitEdges(moddle, plane, laid.edges);
+    emitEdges(moddle, plane, laid.routeEdges());
     await harvestDrillDowns(moddle, defs, elemById, semXml, proc, layoutProcess);
     return (await moddle.toXML(defs, { format: true })).xml;
   }
@@ -1038,12 +1150,25 @@ async function generateSwimlaneLayout(semXml, layoutProcess) {
   const participants = collab.participants || [];
   const blackBoxes = participants.filter((p) => !p.processRef);
   const whiteBoxes = participants.filter((p) => p.processRef);
-  const laidOf = new Map(whiteBoxes.map((p) => [p.id, layoutSwimlaneProcess(p.processRef)]));
+  // which side each node's message flows leave to: +1 a pool above, -1 below
+  const stack = [...blackBoxes, ...whiteBoxes];
+  const poolIdx = new Map();
+  stack.forEach((p, i) => {
+    poolIdx.set(p.id, i);
+    for (const el of (p.processRef && p.processRef.flowElements) || []) poolIdx.set(el.id, i);
+  });
+  const mfSide = new Map();
+  for (const mf of collab.messageFlows || []) {
+    const s = mf.sourceRef && mf.sourceRef.id, t = mf.targetRef && mf.targetRef.id;
+    if (!poolIdx.has(s) || !poolIdx.has(t) || poolIdx.get(s) === poolIdx.get(t)) continue;
+    for (const [me, other] of [[s, t], [t, s]]) mfSide.set(me, (mfSide.get(me) || 0) + Math.sign(poolIdx.get(me) - poolIdx.get(other)));
+  }
+  const laidOf = new Map(whiteBoxes.map((p) => [p.id, layoutSwimlaneProcess(p.processRef, { mfSide })]));
   const poolW = Math.max(MIN_POOL_W, ...[...laidOf.values()].map((l) => l.width));
 
   const abs = new Map(); // element id -> absolute bounds
-  const flowEdges = [];
   const atomBoxes = [];
+  const poolTop = new Map();
   let y = 0;
   for (const p of blackBoxes) {
     const b = { x: 0, y, width: poolW, height: BLACKBOX_H };
@@ -1063,12 +1188,21 @@ async function generateSwimlaneLayout(semXml, layoutProcess) {
       abs.set(s.el.id, sb);
       if (!isBoundary(s.el)) atomBoxes.push(sb);
     }
-    for (const e of laid.edges) flowEdges.push({ el: e.el, points: shiftPts(e.points, 0, y) });
+    poolTop.set(p.id, y);
     y += laid.height + POOL_GAP;
   }
-  emitEdges(moddle, plane, flowEdges);
+  // message flows first, around the nodes; then each process's sequence flows,
+  // which pay to cross them
   const planeH = Math.max(GRID, y - POOL_GAP);
-  emitEdges(moddle, plane, routeMessageFlows(collab, abs, poolW, planeH, flowEdges, atomBoxes));
+  const msgEdges = routeMessageFlows(collab, abs, poolW, planeH, atomBoxes);
+  const flowEdges = [];
+  for (const p of whiteBoxes) {
+    const py = poolTop.get(p.id);
+    const reserved = msgEdges.map((e) => shiftPts(e.points, 0, -py));
+    for (const e of laidOf.get(p.id).routeEdges(reserved)) flowEdges.push({ el: e.el, points: shiftPts(e.points, 0, py) });
+  }
+  emitEdges(moddle, plane, flowEdges);
+  emitEdges(moddle, plane, msgEdges);
   for (const p of whiteBoxes) await harvestDrillDowns(moddle, defs, elemById, semXml, p.processRef, layoutProcess);
   return (await moddle.toXML(defs, { format: true })).xml;
 }

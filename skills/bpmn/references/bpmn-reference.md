@@ -172,8 +172,15 @@ a process with lanes belongs to a lane. Sequence flows never leave their pool.
   each branch of a gateway gets its own row in the lane, so nothing overlaps.
 - **Edges** are routed orthogonally on a grid: sequence flows stay inside their
   pool, never cross a task/event/gateway, avoid sharing a segment, and loops go
-  around the nodes. Data objects/stores sit in the lane of the node that uses
-  them, with their associations routed the same way.
+  around the nodes. Crossing another arrow (message flows included) costs the
+  router as much as a ~600 px detour, and sharing a segment costs more than
+  crossing. Message flows are routed before the sequence flows. After routing, a
+  flow that still crosses another is rerouted together with a flow that shares
+  one of its nodes, in the opposite order, and kept only if crossings go down.
+  The branch of a gateway that exchanges messages with a pool above takes the
+  upper row (a pool below: the lower row). Avoiding crossings is a convention,
+  not part of the BPMN norm. Data objects/stores sit in the lane of the node
+  that uses them, with their associations routed the same way.
 - **Sub-processes** get their own **drill-down diagram page** - a separate
   `bpmndi:BPMNDiagram` plane whose `bpmnElement` is the sub-process, with the
   inner nodes laid out in their own coordinate space (exactly how Camunda stores

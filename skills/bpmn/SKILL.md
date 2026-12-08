@@ -200,12 +200,18 @@ habits that make diagrams readable:
   gets its own row, so branches never stack on top of each other.
 - **Edges:** sequence flows are orthogonal, stay inside their pool, never cross a
   task, event or gateway, and avoid sharing a segment. Flow runs left to right;
-  only loops point back, and they go around the nodes.
+  only loops point back, and they go around the nodes. Arrows also avoid crossing
+  each other, message flows included: message flows are routed first, a loop
+  goes under the row (or under the pool) instead of crossing the message flows
+  that come down to its tasks, and the branch of a gateway that exchanges
+  messages with the pool above takes the upper row. A crossing stays only when
+  every way around it is a very long detour (more than ~600 px per crossing).
 - **Norm vs. convention:** drawing every pool, lane and message flow, keeping
   lanes inside their pool and nodes inside their lane, sequence flows inside
   their pool and message flows between pools is the OMG BPMN 2.0.2 norm. Left to
-  right, one row per branch, black-box pools on top and loops around the nodes are
-  modelling conventions the layout follows. Say which is which if asked.
+  right, one row per branch, black-box pools on top, loops around the nodes and
+  arrows that do not cross each other are modelling conventions the layout
+  follows. Say which is which if asked.
 - **Sub-processes** get their own **drill-down diagram page** (a separate
   `BPMNDiagram` plane), exactly like a Camunda export: the sub-process shows as a
   box on the main canvas, and you "open" it to see its inner steps laid out on
