@@ -1,6 +1,6 @@
 # Layout sem cruzamento evitável entre setas
 
-**Status:** implementada em 08/12/2026, aguardando revisão independente. Aprovada pelo usuário em 08/12/2026, com os cinco exemplos de aceite propostos e o uso de `collab-lanes-blackbox.bpmn` como fixture vermelho.
+**Status:** implementada em 08/12/2026; revisão rodada 1 Pendente (1 P1, corrigido), aguardando rodada 2. Aprovada pelo usuário em 08/12/2026, com os cinco exemplos de aceite propostos e o uso de `collab-lanes-blackbox.bpmn` como fixture vermelho.
 **Classe:** intermediária. Muda o desenho gerado pelo `layout` (geração do zero de colaboração e de
 processo com raias). Não mexe em dado irreversível, não muda o contrato do `validate` nem o caminho
 de resync, e um `git revert` desfaz tudo.
@@ -185,11 +185,19 @@ trecho dividido entre setas e sem seta atravessando elemento.
   atravessando elemento, 0 trechos divididos, `validate` e `lint` limpos.
 - `layout --rebuild` aplicado duas vezes em todos os fixtures com raias ou colaboração deu arquivos
   idênticos.
+- Revisão rodada 1: a ordem dos ramos pelo lado da mensagem também valia na saída de uma tarefa
+  com evento de borda, e o caminho de exceção que avisa a piscina de cima tomava a linha da tarefa.
+  Ela passou a valer só na saída de gateway, como o item 4 do Escopo diz, com um teste a mais
+  (caso embutido no próprio teste, sem fixture novo). O `lane-gap.bpmn` entrou na lista do teste de
+  regressão.
 
 ## Depois, com gatilho
 
 - Escolher, no reparo, a melhor troca entre as candidatas (menos cruzamentos, depois menor
   caminho), e não a primeira que melhora. Gatilho: um desenho real com uma forma estranha depois do
   reparo.
+- Um fixture em que a guarda do reparo "sem aumentar o trecho dividido" decida o desenho (hoje
+  nenhum a faz agir; revisão rodada 1, achado #3). Gatilho: qualquer mudança na condição de aceite
+  do reparo.
 - Cruzamento entre fluxos de mensagem de duas piscinas caixa-preta empilhadas. Gatilho: o mesmo da
   spec anterior, um exercício com dois participantes externos.

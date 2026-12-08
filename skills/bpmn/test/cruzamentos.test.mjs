@@ -13,9 +13,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const fixture = (name) => readFileSync(join(here, 'fixtures', name), 'utf-8');
 const type = (el) => el.$type.split(':').pop();
 
-// Lay a fixture out from scratch and index the main plane.
+// Lay a fixture (or inline XML) out from scratch and index the main plane.
 async function laid(name) {
-  const { defs } = await parseBpmn(await layoutModel(fixture(name)));
+  const { defs } = await parseBpmn(await layoutModel(name.startsWith('<') ? name : fixture(name)));
   const plane = defs.diagrams[0].plane;
   const shapes = new Map();
   const edges = new Map();
@@ -147,6 +147,7 @@ test('Nenhum diagrama de teste com raias ganha cruzamento ou trecho dividido em 
     'collab-data.bpmn': { cross: 0, shared: 0 },
     'lanes.bpmn': { cross: 0, shared: 0 },
     'lanes-branches.bpmn': { cross: 0, shared: 0 },
+    'lane-gap.bpmn': { cross: 0, shared: 0 },
     'modeler-lanes.bpmn': { cross: 0, shared: 0 },
     'internal-msgflow.bpmn': { cross: 0, shared: 0 },
   };
@@ -166,4 +167,37 @@ test('Nenhum diagrama de teste com raias ganha cruzamento ou trecho dividido em 
       }
     }
   }
+});
+
+// Review round 1, finding #1: the message-side order is a gateway rule only. A
+// task's own flow keeps the task's row even when the exception path leaving its
+// boundary event notifies the pool above.
+const hostWithNotify = `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D1" targetNamespace="http://x">
+  <bpmn:collaboration id="C1">
+    <bpmn:participant id="P_Cust" name="Customer" />
+    <bpmn:participant id="P_Shop" name="Shop" processRef="Proc" />
+    <bpmn:messageFlow id="M1" sourceRef="T_Notify" targetRef="P_Cust" />
+  </bpmn:collaboration>
+  <bpmn:process id="Proc" isExecutable="false">
+    <bpmn:laneSet id="LS"><bpmn:lane id="L1" name="Team">
+      <bpmn:flowNodeRef>S</bpmn:flowNodeRef><bpmn:flowNodeRef>T1</bpmn:flowNodeRef><bpmn:flowNodeRef>T2</bpmn:flowNodeRef><bpmn:flowNodeRef>E</bpmn:flowNodeRef><bpmn:flowNodeRef>B1</bpmn:flowNodeRef><bpmn:flowNodeRef>T_Notify</bpmn:flowNodeRef><bpmn:flowNodeRef>E2</bpmn:flowNodeRef>
+    </bpmn:lane></bpmn:laneSet>
+    <bpmn:startEvent id="S" /><bpmn:task id="T1" name="Prepare" />
+    <bpmn:boundaryEvent id="B1" attachedToRef="T1"><bpmn:timerEventDefinition /></bpmn:boundaryEvent>
+    <bpmn:task id="T2" name="Deliver" /><bpmn:endEvent id="E" />
+    <bpmn:task id="T_Notify" name="Notify delay" /><bpmn:endEvent id="E2" />
+    <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="T1" />
+    <bpmn:sequenceFlow id="f2" sourceRef="T1" targetRef="T2" />
+    <bpmn:sequenceFlow id="f3" sourceRef="T2" targetRef="E" />
+    <bpmn:sequenceFlow id="f4" sourceRef="B1" targetRef="T_Notify" />
+    <bpmn:sequenceFlow id="f5" sourceRef="T_Notify" targetRef="E2" />
+  </bpmn:process>
+</bpmn:definitions>`;
+
+test('Na tarefa com evento de borda, o caminho normal fica na linha da tarefa mesmo quando a exceção avisa a piscina de cima.', async () => {
+  const d = await laid(hostWithNotify);
+  const cy = (id) => { const b = d.shapes.get(id).bounds; return b.y + b.height / 2; };
+  assert.equal(cy('T2'), cy('T1'), 'the normal path keeps the task row');
+  assert.ok(cy('T_Notify') > cy('T1'), 'the exception path goes below');
+  assert.deepEqual(crossings([d.edges.get('f2'), d.edges.get('f4')]), []);
 });

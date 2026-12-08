@@ -866,10 +866,12 @@ function layoutSwimlaneProcess(proc, opts = {}) {
   const track = new Map();
   const edgeTrack = new Map();
   let nextTrack = 0;
-  // a branch whose nodes exchange messages with a pool above goes first (upper
-  // row), one that talks to a pool below goes last, so the message flow does not
-  // cross the other branches
+  // at a gateway split, a branch whose nodes exchange messages with a pool above
+  // goes first (upper row), one that talks to a pool below goes last, so the
+  // message flow does not cross the other branches. A boundary event's host
+  // keeps its own flow first: the exception path never takes the task's row.
   const mfSide = opts.mfSide || new Map();
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
   const fwdIn = new Map(nodes.map((n) => [n.id, 0]));
   for (const f of fwd) fwdIn.set(f.targetRef.id, fwdIn.get(f.targetRef.id) + 1);
   const branchSide = (f) => {
@@ -887,7 +889,8 @@ function layoutSwimlaneProcess(proc, opts = {}) {
     const ins = fwd.filter((f) => f.targetRef.id === id).map((f) => edgeTrack.get(f.id));
     track.set(id, ins.length ? Math.min(...ins) : nextTrack++);
     const outs = outOf.get(id).filter((f) => !back.has(f.id));
-    const sides = new Map(outs.map((f) => [f.id, outs.length > 1 ? branchSide(f) : 0]));
+    const split = outs.length > 1 && isGatewayEl(nodeById.get(id));
+    const sides = new Map(outs.map((f) => [f.id, split ? branchSide(f) : 0]));
     outs.sort((p, q) => sides.get(q.id) - sides.get(p.id)); // stable: document order otherwise
     outs.forEach((f, i) => edgeTrack.set(f.id, i === 0 ? track.get(id) : nextTrack++));
   }
