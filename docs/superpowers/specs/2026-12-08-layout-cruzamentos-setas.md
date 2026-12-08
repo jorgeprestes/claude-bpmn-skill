@@ -1,6 +1,6 @@
 # Layout sem cruzamento evitável entre setas
 
-**Status:** rascunho, aguardando aprovação do usuário.
+**Status:** aprovada pelo usuário em 08/12/2026, com os cinco exemplos de aceite propostos e o uso de `collab-lanes-blackbox.bpmn` como fixture vermelho.
 **Classe:** intermediária. Muda o desenho gerado pelo `layout` (geração do zero de colaboração e de
 processo com raias). Não mexe em dado irreversível, não muda o contrato do `validate` nem o caminho
 de resync, e um `git revert` desfaz tudo.
@@ -87,8 +87,6 @@ trecho dividido entre setas e sem seta atravessando elemento.
     arquivo novo. Os dois padrões ficam isolados nos testes, pelo nome das setas.
 
 ## Exemplos de aceite
-
-<!-- Propostos pelo agente; cada frase vira o nome de um teste, letra por letra. -->
 
 - Na oficina com cliente caixa-preta, nenhuma seta cruza outra.
 - No processo grande com cinco raias, nenhuma seta cruza outra.
