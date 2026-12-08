@@ -65,10 +65,14 @@ default or sub-process collapsing.
   `layoutSwimlaneProcess`: loops found by DFS; columns = longest path over the
   other flows; each gateway branch opens a track, and tracks get rows inside
   their lane; sequence flows routed by an A* orthogonal router on a 10px grid
-  (`route`) that avoids nodes and penalizes bends and shared segments. Pools are
-  stacked (black-box pools on top) and message flows routed over the whole
-  collaboration. Sub-process drill-down planes still come from `layoutProcess`.
-  Spec: `docs/superpowers/specs/2026-12-07-layout-raias-piscinas.md`.
+  (`route`) that avoids nodes and penalizes bends, crossings and (more) shared
+  segments. Pools are stacked (black-box pools on top) and message flows routed
+  over the whole collaboration *before* the sequence flows, which then pay to
+  cross them; a repair pass reroutes crossing pairs that share a node in the
+  opposite order. A gateway branch that messages the pool above takes the upper
+  row. Sub-process drill-down planes still come from `layoutProcess`.
+  Specs: `docs/superpowers/specs/2026-12-07-layout-raias-piscinas.md`,
+  `docs/superpowers/specs/2026-12-08-layout-cruzamentos-setas.md`.
 - `placeExtras` (runs after every path) places shapes/edges for data
   object/store references, text annotations, and associations.
 

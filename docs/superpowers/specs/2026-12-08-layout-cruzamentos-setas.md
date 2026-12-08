@@ -1,6 +1,6 @@
 # Layout sem cruzamento evitável entre setas
 
-**Status:** aprovada pelo usuário em 08/12/2026, com os cinco exemplos de aceite propostos e o uso de `collab-lanes-blackbox.bpmn` como fixture vermelho.
+**Status:** implementada em 08/12/2026, aguardando revisão independente. Aprovada pelo usuário em 08/12/2026, com os cinco exemplos de aceite propostos e o uso de `collab-lanes-blackbox.bpmn` como fixture vermelho.
 **Classe:** intermediária. Muda o desenho gerado pelo `layout` (geração do zero de colaboração e de
 processo com raias). Não mexe em dado irreversível, não muda o contrato do `validate` nem o caminho
 de resync, e um `git revert` desfaz tudo.
@@ -177,6 +177,14 @@ trecho dividido entre setas e sem seta atravessando elemento.
   custava mais. Com 60, 80 e 100, os resultados foram iguais. O custo de dividir trecho precisa
   ficar acima do de cruzar: com 30, o retorno do `big-lanes` passava a dividir 15 px com o fluxo
   vizinho em vez de cruzar.
+
+- Na implementação, o `sharedLength` passou a agrupar os segmentos pela linha onde estão. A versão
+  que comparava todos os pares dominava o tempo do `big-lanes`. Em medições intercaladas com a
+  1.4.0 (a máquina oscila), o layout do `big-lanes` foi de cerca de 140 ms para 340 ms.
+- Conferência do exercício, fora do repositório, com a skill corrigida: 0 cruzamentos, 0 setas
+  atravessando elemento, 0 trechos divididos, `validate` e `lint` limpos.
+- `layout --rebuild` aplicado duas vezes em todos os fixtures com raias ou colaboração deu arquivos
+  idênticos.
 
 ## Depois, com gatilho
 
