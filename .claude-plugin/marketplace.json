@@ -11,7 +11,7 @@
       "name": "bpmn",
       "source": "./",
       "description": "Read, explain, create, and edit BPMN 2.0 process diagrams: non-destructive layout that preserves multi-diagram sub-process pages, full coverage (collaborations, swimlanes, sub-processes, data objects), validation, deep control-flow + structural linting, plus diff and find.",
-      "version": "1.4.0"
+      "version": "1.4.1"
     }
   ]
 }
