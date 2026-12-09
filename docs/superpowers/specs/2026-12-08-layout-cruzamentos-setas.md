@@ -151,7 +151,8 @@ trecho dividido entre setas e sem seta atravessando elemento.
 - **Desvio longo demais.** Um custo de cruzar alto faz o retorno contornar a piscina inteira por
   baixo; no fixture da oficina, o retorno `F19` desce até a borda de baixo da piscina. Mitigação: o
   custo fica num valor só (60) e o reparo só aceita mudança que reduz cruzamento. Volta: baixar o
-  custo ou `git revert`.
+  custo ou `git revert`. Confirmado num desenho real em 09/12/2026; o achado está em "Depois, com
+  gatilho".
 - **Forma estranha depois do reparo.** O reparo aceita a primeira troca que melhora, não a melhor.
   No `big-lanes.bpmn`, um fluxo de ida passa a sair por cima do gateway para descer à raia de baixo,
   sem cruzar nada. Mitigação: a revisão confere os desenhos de antes e depois. Escolher a melhor
@@ -206,3 +207,13 @@ trecho dividido entre setas e sem seta atravessando elemento.
   mensagem são roteados antes, sem esse custo. Gatilho: um desenho real com esse cruzamento.
 - Cruzamento entre fluxos de mensagem de duas piscinas caixa-preta empilhadas. Gatilho: o mesmo da
   spec anterior, um exercício com dois participantes externos.
+- Retorno que contorna a piscina por baixo e atravessa raias de outros papéis (o risco "Desvio
+  longo demais", confirmado no exercício do restaurante com a versão 1.4.1, em 09/12/2026). No
+  fixture da oficina, o retorno `F19` (`Another repair?` → `G_JoinRequest`, rótulo `yes`) sai e
+  chega na raia Advisor, mas desce até a borda de baixo da piscina e atravessa Cashier, Mechanic e
+  Apprentice: cerca de 2.210 px, contra 1.350 px na 1.4.0, quando corria dentro da raia Advisor
+  e cruzava a `F08` e dois fluxos de mensagem. O desenho fica sem cruzamento, mas quem lê pode
+  entender que a volta passa por papéis que não participam dela. Caminhos possíveis, a decidir numa
+  spec própria: um custo para atravessar raia que não é a de origem nem a de destino da seta, ou um
+  teto de desvio acima do qual o retorno aceita cruzar. Gatilho: um segundo desenho real com um
+  retorno atravessando raias de outros papéis, ou a decisão de tratar este caso.
