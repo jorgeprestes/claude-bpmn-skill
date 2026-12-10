@@ -217,3 +217,22 @@ trecho dividido entre setas e sem seta atravessando elemento.
   spec própria: um custo para atravessar raia que não é a de origem nem a de destino da seta, ou um
   teto de desvio acima do qual o retorno aceita cruzar. Gatilho: um segundo desenho real com um
   retorno atravessando raias de outros papéis, ou a decisão de tratar este caso.
+  - **Segundo desenho real, em 09/12/2026: gatilho atingido.** No TO-BE v1 do mesmo exercício
+    (`estudos-bpmn/restaurante-salgueiro/solicitar-pedido-to-be-v1.bpmn`, commit `483b229`, gerado
+    pela 1.4.1), o caso aparece numa seta de ida, e não num retorno. A `F03` (`Há mesa
+    disponível?` → junção da mesa, rótulo `Sim`) sai e chega na raia Recepcionista, mas o ramo
+    `Não` desce até a raia Sistema (inclui na fila, informa a previsão, espera a mesa, avisa o
+    cliente) e volta à junção. A `F03` contorna esse ramo por baixo e atravessa as raias Garçom e
+    Sistema: cerca de 1.440 px, sem cruzamento. Por cima, ela cruzaria os dois fluxos de mensagem
+    que sobem das tarefas da raia Sistema para o cliente. A spec própria deve tratar qualquer seta
+    de sequência, de ida ou de retorno, que atravessa raia que não é a de origem nem a de destino.
+- Retorno que ainda cruza duas setas num desenho real (TO-BE v1 do exercício do restaurante, o
+  mesmo arquivo do item anterior, 09/12/2026). A `F21` (`Cliente fará novo pedido?` → junção do
+  pedido, rótulo `Sim`, as duas na raia Garçom) sai por cima do gateway, porque a saída de baixo é
+  do ramo `Não`, que desce para a raia Sistema. Ela corre acima da linha da raia e, como a entrada de
+  cima da junção é da seta que chega da raia Recepcionista, desce no meio da cadeia do pedido para
+  entrar na junção por baixo. Assim cruza a `F12` (`Lançar pedido na comanda digital` → `Enviar
+  pedido à cozinha`, que desce para a raia Sistema) e o fluxo de mensagem `prato`. No AS-IS, o
+  retorno equivalente terminava sem cruzamento, contornando a piscina. Não foi conferido se existe
+  rota com menos cruzamentos. Gatilho: a spec própria do item anterior, que usa o mesmo desenho;
+  antes de decidir, medir as rotas possíveis da `F21`.
